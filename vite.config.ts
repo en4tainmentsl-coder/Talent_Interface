@@ -89,6 +89,11 @@ export default defineConfig(({ mode }) => {
                 test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|@remix-run[\\/]route-pattern|cookie-es)[\\/]/,
                 priority: 10,
               },
+              {
+                name: 'supabase',
+                test: /[\\/]node_modules[\\/](@supabase[\\/]|iceberg-js[\\/])/,
+                priority: 10,
+              },
             ],
           },
         },
