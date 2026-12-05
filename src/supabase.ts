@@ -63,7 +63,36 @@ export type BookingRequest = {
   created_at: string;
   google_calendar_event_link?: string;
 };
+export type BookingStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'cancelled'
+  | 'completed'
+  | 'disputed';
 
+// Mirrors public.bookings as it actually exists (verified live 2026-12-05).
+// NOT to be confused with BookingRequest above, which is a hand-written legacy
+// shape matching no table in the database. That one is still imported by
+// Contracts.tsx and stays until that page gets its own rewrite.
+export type TalentBooking = {
+  id: string;
+  quote_id: string;
+  // References profiles_talent.id, NOT the auth user id.
+  talent_id: string;
+  venue_id: string | null;
+  booking_status: BookingStatus;
+  starts_at: string;
+  ends_at: string;
+  talent_payout_amount: number | null;
+  client_total_amount: number;
+  google_calendar_event_link: string | null;
+  google_calendar_event_id: string | null;
+  created_at: string;
+  // Joined in the client from quote_requests via quotes. Not columns on bookings.
+  event_address?: string | null;
+  event_type?: string | null;
+  venue_name?: string | null;
+};
 export type QuoteRequest = {
   id: string;
   client_user_id: string;

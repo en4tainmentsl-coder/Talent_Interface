@@ -1,28 +1,41 @@
-import { BookingRequest } from '../supabase';
+import { TalentBooking } from '../supabase';
 
-export async function createCalendarEvent(providerToken: string, booking: any): Promise<string> {
-  const startTime = new Date(`${booking.event_date}T${booking.event_time}`);
-  
-  // Infer 2-hour duration if not available or not in a simple format
-  let durationHours = 2;
-  if (booking.duration) {
-    const match = booking.duration.match(/(\d+)/);
-    if (match) durationHours = parseInt(match[1]);
-  }
-  
-  const endTime = new Date(startTime.getTime() + durationHours * 60 * 60 * 1000);
+// Google Calendar event colour ids. 5 is Banana (amber), 10 is Basil (green).
+// A pending booking is deliberately a different colour from a confirmed one.
+const COLOR_PENDING = '5';
+const COLOR_CONFIRMED = '10';
+
+export async function createCalendarEvent(
+  providerToken: string,
+  booking: TalentBooking,
+): Promise<{ link: string; eventId: string }> {
+  const isPending = booking.booking_status === 'pending';
+
+  const where = booking.venue_name ?? booking.event_address ?? null;
+  const title = where ? `Gig at ${where}` : 'Gig';
 
   const event = {
-    summary: `Gig: ${booking.venue_name}`,
-    description: booking.details || 'No additional details provided.',
+    // starts_at and ends_at are real columns on bookings, frozen from the
+    // quote request by enforce_booking_provenance. The old helper built a date
+    // from event_date and event_time, neither of which exists, and threw a
+    // RangeError on toISOString().
+    summary: isPending ? `Pending: ${title}` : title,
+    location: where ?? undefined,
+    description: isPending
+      ? 'This booking is not confirmed yet. It will be confirmed once payment is arranged.'
+      : 'Confirmed booking.',
     start: {
-      dateTime: startTime.toISOString(),
+      dateTime: new Date(booking.starts_at).toISOString(),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     },
     end: {
-      dateTime: endTime.toISOString(),
+      dateTime: new Date(booking.ends_at).toISOString(),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     },
+    colorId: isPending ? COLOR_PENDING : COLOR_CONFIRMED,
+    // A pending gig shows as Free, so it does not block the talent's
+    // availability for anything else before it is settled.
+    transparency: isPending ? 'transparent' : 'opaque',
   };
 
   const response = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
@@ -44,7 +57,10 @@ export async function createCalendarEvent(providerToken: string, booking: any): 
   }
 
   const data = await response.json();
-  return data.htmlLink;
+  // The event id is returned alongside the link because it is what a later
+  // update or deletion needs — recolouring when the booking is confirmed, and
+  // removal on cancellation at the talent's next sign-in.
+  return { link: data.htmlLink, eventId: data.id };
 }
 
 export async function deleteCalendarEvent(providerToken: string, eventId: string): Promise<void> {
