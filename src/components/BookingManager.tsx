@@ -1,91 +1,111 @@
 import React, { useState, useEffect } from 'react';
-import { supabase, BookingRequest } from '../supabase';
-import { Calendar, Clock, MapPin, Send, CheckCircle, XCircle, Loader2, DollarSign, ExternalLink, RefreshCw } from 'lucide-react';
+import { supabase, TalentBooking, BookingStatus } from '../supabase';
+import { Calendar, Clock, MapPin, CheckCircle, XCircle, Loader2, ExternalLink, RefreshCw, AlertCircle } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn, formatCurrency } from '../utils';
 import { motion } from 'motion/react';
 import { createCalendarEvent } from '../utils/googleCalendar';
 
 export default function BookingManager() {
-  const [bookings, setBookings] = useState<BookingRequest[]>([]);
+  const [bookings, setBookings] = useState<TalentBooking[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedBooking, setSelectedBooking] = useState<BookingRequest | null>(null);
-  const [quotePrice, setQuotePrice] = useState<number>(0);
-  const [quoteTerms, setQuoteTerms] = useState('');
-  const [sending, setSending] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selectedBooking, setSelectedBooking] = useState<TalentBooking | null>(null);
   const [syncing, setSyncing] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'pending' | 'confirmed' | 'completed'>('pending');
+  const [activeTab, setActiveTab] = useState<BookingStatus>('pending');
 
   useEffect(() => {
     fetchBookings();
   }, []);
 
   async function fetchBookings() {
+    setLoadError(null);
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!user) { setLoading(false); return; }
 
-    const { data, error } = await supabase
-      .from('bookings')
-      .select('*')
-      .eq('talent_id', user.id)
-      .order('created_at', { ascending: false });
+    // bookings.talent_id references profiles_talent.id, NOT the auth user id.
+    // Filtering on the auth id silently returns zero rows: both are uuids, so
+    // PostgREST raises no error. That was this page's original bug.
+    const { data: talent, error: talentError } = await supabase
+      .from('profiles_talent')
+      .select('id')
+      .eq('user_id', user.id)
+      .maybeSingle();
 
-    if (data) setBookings(data);
+    if (talentError) {
+      setLoadError('Could not load your profile. Please try again.');
+      setLoading(false);
+      return;
+    }
+    if (!talent) { setLoading(false); return; }
+
+    // The event address lives on quote_requests, reached via quotes. Fetched
+    // separately and joined here rather than as a nested embed, matching
+    // QuoteRequests.tsx and avoiding PostgREST embed-shape surprises.
+        const [bookingRes, quoteRes, requestRes, venueRes] = await Promise.all([
+      supabase
+        .from('bookings')
+        .select('id, quote_id, talent_id, venue_id, booking_status, starts_at, ends_at, talent_payout_amount, google_calendar_event_link, google_calendar_event_id, created_at')
+        .eq('talent_id', talent.id)
+        .order('starts_at', { ascending: true }),
+      supabase
+        .from('quotes')
+        .select('id, quote_request_id')
+        .eq('talent_id', talent.id),
+      supabase
+        .from('quote_requests')
+        .select('id, event_address, event_type')
+        .eq('talent_id', talent.id),
+      // profiles_venues is unreadable by talent — venue_profile_manage_own is
+      // own-row only. This function returns just the name and street address,
+      // scoped to quote requests the caller can already read.
+      supabase.rpc('get_quote_request_venues'),
+    ]);
+
+    if (bookingRes.error || quoteRes.error || requestRes.error || venueRes.error) {
+      setLoadError('Could not load your bookings. Please try again.');
+      setLoading(false);
+      return;
+    }
+
+    const requestById = new Map(
+      (requestRes.data ?? []).map((r: any) => [r.id, r])
+    );
+    const venueByRequestId = new Map(
+      (venueRes.data ?? []).map((v: any) => [v.quote_request_id, v])
+    );
+    const quoteToRequestId = new Map(
+      (quoteRes.data ?? []).map((q: any) => [q.id, q.quote_request_id])
+    );
+
+    setBookings(
+      (bookingRes.data ?? []).map((b: any) => {
+        const requestId = quoteToRequestId.get(b.quote_id);
+        const request: any = requestId ? requestById.get(requestId) : undefined;
+        const venue: any = requestId ? venueByRequestId.get(requestId) : undefined;
+
+        // On a venue booking event_address is allowed to be NULL — the CHECK
+        // quote_requests_address_for_non_venue only requires it when there is
+        // no venue. The venue's own address is the event address in that case.
+        const venueAddress = venue
+          ? [venue.address_row_1, venue.address_city].filter(Boolean).join(', ')
+          : null;
+
+        return {
+          ...b,
+          event_address: request?.event_address ?? venueAddress ?? null,
+          event_type: request?.event_type ?? null,
+          venue_name: venue?.name_of_venue ?? null,
+        } as TalentBooking;
+      })
+    );
     setLoading(false);
   }
 
-  const filteredBookings = bookings.filter(b => {
-    if (activeTab === 'pending') return b.status === 'pending';
-    if (activeTab === 'confirmed') return b.status === 'confirmed' || b.status === 'in_progress';
-    if (activeTab === 'completed') return b.status === 'completed';
-    return false;
-  });
+  const filteredBookings = bookings.filter(b => b.booking_status === activeTab);
 
-  const handleSendQuote = async () => {
-    if (!selectedBooking) return;
-    setSending(true);
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      
-      // In this new schema, we might just update the booking with the quote info
-      // or use a separate quotations table. Assuming we update the booking for now
-      // or if the user wants a separate table, we'll follow the previous logic but with new names.
-      
-      const { error: quoteError } = await supabase
-        .from('quotations')
-        .insert({
-          booking_id: selectedBooking.id,
-          talent_id: user?.id,
-          price: quotePrice,
-          terms: quoteTerms,
-          valid_until: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-        });
-
-      if (quoteError) throw quoteError;
-
-      // Update status to 'pending' (or 'quoted' if that was a status, but user said 'pending' | 'confirmed' | ...)
-      // Let's assume 'pending' means it's still in negotiation/waiting.
-      // Actually, let's keep it as is but use 'booking_status' column.
-      
-      const { error: updateError } = await supabase
-        .from('bookings')
-        .update({ status: 'pending' }) // Or whatever status represents "quoted"
-        .eq('id', selectedBooking.id);
-
-      if (updateError) throw updateError;
-
-      alert('Quotation sent successfully!');
-      setSelectedBooking(null);
-      fetchBookings();
-    } catch (error: any) {
-      alert(error.message);
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const handleSyncToCalendar = async (booking: BookingRequest) => {
+  const handleSyncToCalendar = async (booking: TalentBooking) => {
     setSyncing(booking.id);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -93,17 +113,27 @@ export default function BookingManager() {
         throw new Error('Google Calendar access not authorized. Please sign out and sign in again.');
       }
 
-      const calendarLink = await createCalendarEvent(session.provider_token, booking);
-      
-      const { error: updateError } = await supabase
-        .from('bookings')
-        .update({ google_calendar_event_link: calendarLink })
-        .eq('id', booking.id);
+      const { link, eventId } = await createCalendarEvent(session.provider_token, booking);
 
-      if (updateError) throw updateError;
+      // bookings has no UPDATE policy for authenticated. This RPC is the only
+      // write path, and it writes exactly these two columns. Before it existed
+      // the update here matched zero rows and silently persisted nothing.
+      const { error: rpcError } = await supabase.rpc('set_booking_calendar_event', {
+        p_booking_id: booking.id,
+        p_event_link: link,
+        p_event_id: eventId,
+      });
 
-      setBookings(prev => prev.map(b => b.id === booking.id ? { ...b, google_calendar_event_link: calendarLink } : b));
-      alert('Synced to Google Calendar!');
+      if (rpcError) throw rpcError;
+
+      setBookings(prev =>
+        prev.map(b =>
+          b.id === booking.id
+            ? { ...b, google_calendar_event_link: link, google_calendar_event_id: eventId }
+            : b
+        )
+      );
+      alert('Added to your Google Calendar.');
     } catch (error: any) {
       if (error.message === 'REAUTH_REQUIRED') {
         alert('Your Google session has expired. Please sign out and sign in again.');
@@ -115,7 +145,13 @@ export default function BookingManager() {
     }
   };
 
-  if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin" /></div>;
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-6xl mx-auto p-4 md:p-8">
@@ -123,48 +159,59 @@ export default function BookingManager() {
         <h1 className="text-3xl font-bold">Bookings</h1>
       </div>
 
-      {/* Sub-tabs */}
+      {loadError && (
+        <div className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-100 flex items-start gap-3">
+          <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-medium text-red-700">{loadError}</p>
+            <button
+              onClick={() => { setLoading(true); fetchBookings(); }}
+              className="text-sm text-red-600 underline mt-1"
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sub-tabs — one per booking_status value, so no booking is invisible. */}
       <div className="flex gap-4 mb-8 border-b overflow-x-auto no-scrollbar">
-        {(['pending', 'confirmed', 'completed'] as const).map((tab) => (
-          <button
-            key={tab}
-            onClick={() => {
-              setActiveTab(tab);
-              setSelectedBooking(null);
-            }}
-            className={cn(
-              "pb-4 px-2 text-sm font-bold uppercase tracking-wider transition-all relative whitespace-nowrap",
-              activeTab === tab ? "text-emerald-600" : "text-gray-400 hover:text-gray-600"
-            )}
-          >
-            {tab}
-            <span className="ml-2 px-2 py-0.5 bg-gray-100 text-gray-500 rounded-full text-[10px]">
-              {bookings.filter(b => {
-                if (tab === 'pending') return b.status === 'pending';
-                if (tab === 'confirmed') return b.status === 'confirmed' || b.status === 'in_progress';
-                if (tab === 'completed') return b.status === 'completed';
-                return false;
-              }).length}
-            </span>
-            {activeTab === tab && (
-              <motion.div 
-                layoutId="activeTab"
-                className="absolute bottom-0 left-0 right-0 h-1 bg-emerald-600 rounded-t-full"
-              />
-            )}
-          </button>
-        ))}
+        {BOOKING_TABS.map((tab) => {
+          const count = bookings.filter(b => b.booking_status === tab.value).length;
+          return (
+            <button
+              key={tab.value}
+              onClick={() => {
+                setActiveTab(tab.value);
+                setSelectedBooking(null);
+              }}
+              className={cn(
+                "relative px-2 pb-3 font-medium whitespace-nowrap transition-colors",
+                activeTab === tab.value ? "text-black" : "text-gray-400 hover:text-gray-600"
+              )}
+            >
+              {tab.label}
+              <span className="ml-2 text-xs text-gray-400">{count}</span>
+              {activeTab === tab.value && (
+                <motion.div
+                  layoutId="activeTab"
+                  className="absolute bottom-0 left-0 right-0 h-1 bg-emerald-600 rounded-t-full"
+                />
+              )}
+            </button>
+          );
+        })}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 space-y-4">
           {filteredBookings.length === 0 ? (
             <div className="text-center py-20 bg-gray-50 rounded-3xl border-2 border-dashed">
-              <p className="text-gray-500">No {activeTab} bookings yet.</p>
+              <p className="text-gray-500">No {activeTab} bookings.</p>
             </div>
           ) : (
             filteredBookings.map((booking) => (
-              <div 
+              <div
                 key={booking.id}
                 onClick={() => setSelectedBooking(booking)}
                 className={cn(
@@ -174,13 +221,15 @@ export default function BookingManager() {
               >
                 <div className="flex justify-between items-start mb-4">
                   <div>
-                    <h3 className="text-xl font-bold">{booking.venue_name}</h3>
-                    <p className="text-sm text-gray-500 capitalize">{booking.venue_type} • {booking.details.substring(0, 50)}...</p>
+                    <h3 className="text-xl font-bold">{bookingTitle(booking)}</h3>
+                    <p className="text-sm text-gray-500">
+                      You receive {formatCurrency(booking.talent_payout_amount ?? 0)}
+                    </p>
                   </div>
-                  {booking.status === 'confirmed' && (
+                  {(booking.booking_status === 'pending' || booking.booking_status === 'confirmed') && (
                     <div className="flex items-center gap-2">
                       {booking.google_calendar_event_link ? (
-                        <a 
+                        <a
                           href={booking.google_calendar_event_link}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -198,7 +247,7 @@ export default function BookingManager() {
                           }}
                           disabled={syncing === booking.id}
                           className="p-2 bg-gray-100 text-gray-600 rounded-xl hover:bg-gray-200 transition-colors disabled:opacity-50"
-                          title="Sync to Google Calendar"
+                          title="Add to Google Calendar"
                         >
                           {syncing === booking.id ? <Loader2 className="w-5 h-5 animate-spin" /> : <RefreshCw className="w-5 h-5" />}
                         </button>
@@ -208,16 +257,16 @@ export default function BookingManager() {
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
                   <div className="flex items-center gap-2 text-gray-600">
-                    <Calendar className="w-4 h-4" />
-                    {format(new Date(booking.event_date), 'MMM dd, yyyy')}
+                    <Calendar className="w-4 h-4 shrink-0" />
+                    {format(new Date(booking.starts_at), 'EEE, d MMM yyyy')}
                   </div>
                   <div className="flex items-center gap-2 text-gray-600">
-                    <Clock className="w-4 h-4" />
-                    {booking.event_time} ({booking.duration})
+                    <Clock className="w-4 h-4 shrink-0" />
+                    {format(new Date(booking.starts_at), 'h:mm a')} – {format(new Date(booking.ends_at), 'h:mm a')}
                   </div>
                   <div className="flex items-center gap-2 text-gray-600">
-                    <MapPin className="w-4 h-4" />
-                    Venue Location
+                    <MapPin className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{booking.event_address ?? 'Location not given'}</span>
                   </div>
                 </div>
               </div>
@@ -229,85 +278,67 @@ export default function BookingManager() {
           {selectedBooking ? (
             <div className="bg-white p-6 rounded-3xl shadow-xl border sticky top-8">
               <div className="flex justify-between items-center mb-4">
-                <h2 className="text-2xl font-bold">
-                  {selectedBooking.status === 'pending' ? 'Send Quotation' : 'Booking Details'}
-                </h2>
-                <button 
+                <h2 className="text-2xl font-bold">Booking Details</h2>
+                <button
                   onClick={() => setSelectedBooking(null)}
                   className="p-2 hover:bg-gray-100 rounded-full transition-colors"
                 >
                   <XCircle className="w-5 h-5 text-gray-400" />
                 </button>
               </div>
-              
+
               <div className="space-y-6">
-                <div className="p-4 bg-gray-50 rounded-2xl space-y-2">
-                  <p className="text-xs font-bold text-gray-400 uppercase">Venue Details</p>
-                  <p className="font-medium">{selectedBooking.venue_name}</p>
-                  <p className="text-sm text-gray-600">{selectedBooking.details}</p>
+                <div className="p-4 bg-gray-50 rounded-2xl space-y-1">
+                  <p className="text-xs font-bold text-gray-400 uppercase">Where</p>
+                  <p className="font-medium">{bookingTitle(selectedBooking)}</p>
+                  <p className="text-sm text-gray-600">
+                    {selectedBooking.event_address ?? 'Location not given'}
+                  </p>
                 </div>
 
-                {selectedBooking.status === 'pending' ? (
-                  <>
-                    <div className="space-y-2">
-                      <label className="text-sm font-medium">Quote Price</label>
-                      <div className="relative">
-                        <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                        <input 
-                          type="number" 
-                          value={quotePrice}
-                          onChange={(e) => setQuotePrice(Number(e.target.value))}
-                          className="w-full pl-10 pr-4 py-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none"
-                        />
-                      </div>
-                    </div>
+                <div className="p-4 bg-gray-50 rounded-2xl space-y-1">
+                  <p className="text-xs font-bold text-gray-400 uppercase">When</p>
+                  <p className="font-medium">
+                    {format(new Date(selectedBooking.starts_at), 'EEE, d MMM yyyy')}
+                  </p>
+                  <p className="text-sm text-gray-600">
+                    {format(new Date(selectedBooking.starts_at), 'h:mm a')} – {format(new Date(selectedBooking.ends_at), 'h:mm a')}
+                  </p>
+                </div>
 
-                    <div className="space-y-2">
-                      <label className="text-sm font-medium">Terms & Conditions</label>
-                      <textarea 
-                        value={quoteTerms}
-                        onChange={(e) => setQuoteTerms(e.target.value)}
-                        rows={4}
-                        className="w-full p-4 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none text-sm"
-                        placeholder="e.g. 50% advance required, sound system provided by venue..."
-                      />
-                    </div>
+                <div className="p-4 bg-gray-50 rounded-2xl space-y-1">
+                  <p className="text-xs font-bold text-gray-400 uppercase">You receive</p>
+                  <p className="font-medium">
+                    {formatCurrency(selectedBooking.talent_payout_amount ?? 0)}
+                  </p>
+                </div>
 
-                    <button 
-                      onClick={handleSendQuote}
-                      disabled={sending}
-                      className="w-full py-4 bg-black text-white rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-gray-800 transition-colors disabled:opacity-50"
-                    >
-                      {sending ? <Loader2 className="animate-spin w-5 h-5" /> : <Send className="w-5 h-5" />}
-                      Send Quotation
-                    </button>
-                  </>
-                ) : (
-                  <div className="space-y-4">
-                    <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-100">
-                      <div className="flex items-center gap-2 text-emerald-700 font-bold mb-2">
-                        <CheckCircle className="w-4 h-4" />
-                        {selectedBooking.status === 'confirmed' ? 'Booking Confirmed' : 'Booking Completed'}
-                      </div>
-                      <p className="text-sm text-emerald-600">
-                        {selectedBooking.status === 'confirmed' 
-                          ? 'This booking is confirmed. Check your calendar for details.' 
-                          : 'This booking has been completed. Thank you!'}
-                      </p>
-                    </div>
-
-                    {selectedBooking.google_calendar_event_link && (
-                      <a 
-                        href={selectedBooking.google_calendar_event_link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-full py-4 bg-white border-2 border-gray-100 text-black rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-gray-50 transition-colors"
-                      >
-                        <ExternalLink className="w-5 h-5" />
-                        View in Calendar
-                      </a>
-                    )}
+                <div className={cn(
+                  "p-4 rounded-2xl border",
+                  selectedBooking.booking_status === 'confirmed' && "bg-emerald-50 border-emerald-100",
+                  selectedBooking.booking_status === 'pending' && "bg-amber-50 border-amber-100",
+                  (selectedBooking.booking_status === 'cancelled' || selectedBooking.booking_status === 'disputed') && "bg-red-50 border-red-100",
+                  selectedBooking.booking_status === 'completed' && "bg-gray-50 border-gray-100",
+                )}>
+                  <div className="flex items-center gap-2 font-bold mb-2">
+                    <CheckCircle className="w-4 h-4" />
+                    {STATUS_LABELS[selectedBooking.booking_status]}
                   </div>
+                  <p className="text-sm text-gray-600">
+                    {STATUS_BLURBS[selectedBooking.booking_status]}
+                  </p>
+                </div>
+
+                {selectedBooking.google_calendar_event_link && (
+                  <a
+                    href={selectedBooking.google_calendar_event_link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-4 bg-white border-2 border-gray-100 text-black rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-gray-50 transition-colors"
+                  >
+                    <ExternalLink className="w-5 h-5" />
+                    View in Calendar
+                  </a>
                 )}
               </div>
             </div>
@@ -323,4 +354,43 @@ export default function BookingManager() {
       </div>
     </div>
   );
+}
+
+const BOOKING_TABS: { value: BookingStatus; label: string }[] = [
+  { value: 'pending', label: 'Pending' },
+  { value: 'confirmed', label: 'Confirmed' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'cancelled', label: 'Cancelled' },
+  { value: 'disputed', label: 'Disputed' },
+];
+
+const STATUS_LABELS: Record<BookingStatus, string> = {
+  pending: 'Awaiting confirmation',
+  confirmed: 'Confirmed',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+  disputed: 'Disputed',
+};
+
+const STATUS_BLURBS: Record<BookingStatus, string> = {
+  pending: 'The client has accepted your quote. En4tainment will confirm this once payment is arranged.',
+  confirmed: 'This booking is confirmed.',
+  completed: 'This booking is done.',
+  cancelled: 'This booking was cancelled.',
+  disputed: 'This booking is under review by En4tainment.',
+};
+
+// Enum values render in title case on the frontend; the database keeps its own
+// lowercase formatting.
+function titleCase(value: string) {
+  return value
+    .split('_')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+function bookingTitle(booking: TalentBooking) {
+  if (booking.venue_name) return booking.venue_name;
+  if (booking.event_type) return `${titleCase(booking.event_type)} event`;
+  return 'Booking';
 }
