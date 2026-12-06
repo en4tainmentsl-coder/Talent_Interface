@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import { cn, formatCurrency } from '../utils';
 import { motion } from 'motion/react';
 import { createCalendarEvent } from '../utils/googleCalendar';
+import Page from './Page';
 
 export default function BookingManager() {
   const [bookings, setBookings] = useState<TalentBooking[]>([]);
@@ -154,7 +155,7 @@ export default function BookingManager() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-8">
+    <Page width="wide">
       <div className="flex items-center justify-between mb-8">
         <h1 className="text-3xl font-bold">Bookings</h1>
       </div>
@@ -352,7 +353,7 @@ export default function BookingManager() {
           )}
         </div>
       </div>
-    </div>
+    </Page>
   );
 }
 

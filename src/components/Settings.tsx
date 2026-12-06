@@ -4,6 +4,7 @@ import { supabase } from '../supabase';
 import { AlertTriangle, ExternalLink, Loader2, CheckCircle2, User } from 'lucide-react';
 import { cn } from '../utils';
 import { motion, AnimatePresence } from 'motion/react';
+import Page from './Page';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Settings — account actions for a talent.
@@ -131,7 +132,7 @@ export default function Settings() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <Page width="narrow" className="space-y-6">
       <h1 className="text-2xl font-bold">Settings</h1>
 
       <section className="bg-white rounded-2xl border p-6">
@@ -213,6 +214,6 @@ export default function Settings() {
           </div>
         )}
       </section>
-    </div>
+    </Page>
   );
 }

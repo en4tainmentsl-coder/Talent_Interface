@@ -374,7 +374,7 @@ export default function App() {
             </div>
           </header>
 
-            <div className="p-4 md:p-8">
+            <div>
               <AnimatePresence mode="wait">
                 <Suspense fallback={<RouteFallback />}>
                   <Routes>

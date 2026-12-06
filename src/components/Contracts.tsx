@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase, BookingRequest } from '../supabase';
 import { FileText, MapPin, Calendar, Clock, Download, ExternalLink, Loader2, CheckCircle2 } from 'lucide-react';
 import { format } from 'date-fns';
+import Page from './Page';
 
 export default function Contracts() {
   const [contracts, setContracts] = useState<BookingRequest[]>([]);
@@ -32,7 +33,7 @@ export default function Contracts() {
   if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-emerald-500" /></div>;
 
   return (
-    <div className="max-w-6xl mx-auto p-8 space-y-8">
+    <Page width="wide" className="space-y-8">
       <div className="flex items-center gap-4 mb-8">
         <div className="p-3 bg-emerald-100 rounded-2xl">
           <FileText className="w-8 h-8 text-emerald-600" />
@@ -102,7 +103,7 @@ export default function Contracts() {
           ))
         )}
       </div>
-    </div>
+    </Page>
   );
 }
 

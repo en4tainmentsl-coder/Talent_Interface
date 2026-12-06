@@ -2,10 +2,11 @@ import React from 'react';
 import Markdown from 'react-markdown';
 import termsMarkdown from '../../docs/legal/talent-terms.md?raw';
 import { FileText } from 'lucide-react';
+import Page from './Page';
 
 export default function Agreement() {
   return (
-    <div className="max-w-4xl mx-auto p-8 space-y-8">
+    <Page className="space-y-8">
       <div className="flex items-center gap-4 mb-8">
         <div className="p-3 bg-emerald-100 rounded-2xl">
           <FileText className="w-8 h-8 text-emerald-600" />
@@ -29,6 +30,6 @@ export default function Agreement() {
           email when that happens.
         </p>
       </div>
-    </div>
+    </Page>
   );
 }

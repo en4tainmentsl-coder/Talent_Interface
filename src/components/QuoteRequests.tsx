@@ -6,6 +6,7 @@ import {
 import { supabase } from '../supabase';
 import { cn } from '../utils';
 import PriceInput from './PriceInput';
+import Page from './Page';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Quote requests — the talent's side of the booking chain.
@@ -313,7 +314,7 @@ export default function QuoteRequests() {
   const visible = groups[tab];
 
   return (
-    <div className="max-w-4xl mx-auto p-0 md:p-4 space-y-6">
+    <Page className="space-y-6">
       <div>
         <h1 className="text-4xl font-bold tracking-tight">Requests</h1>
         <p className="text-gray-500 mt-2">
@@ -390,7 +391,7 @@ export default function QuoteRequests() {
           )}
         </>
       )}
-    </div>
+    </Page>
   );
 }
 

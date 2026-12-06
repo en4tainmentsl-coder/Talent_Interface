@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import Page from './Page';
 import { useNavigate } from 'react-router';
 import { supabase } from '../supabase';
 import type { Database } from '../database.types';
@@ -585,7 +586,8 @@ export default function ProfileEditor() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto p-8 bg-white shadow-xl rounded-3xl my-10">
+    <Page>
+      <div className="p-8 bg-white shadow-xl rounded-3xl">
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-4xl font-bold tracking-tight">Artist Profile</h1>
@@ -1014,5 +1016,6 @@ export default function ProfileEditor() {
         )}
       </AnimatePresence>
     </div>
+    </Page>
   );
 }
