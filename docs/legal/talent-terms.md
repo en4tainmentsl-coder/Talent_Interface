@@ -99,7 +99,7 @@ If you do not agree to these Terms, you must not register for or use En410.
 
 18. You are responsible for maintaining accurate availability records. Submitting a Quote or accepting a Booking for a date and time you cannot fulfil constitutes a breach of these Terms.
 
-19. Cancellations by Talent must be made with a minimum of 48 hours' notice ahead of the scheduled performance, save for genuine emergency. Repeated or late cancellations may result in rating penalties, reduced visibility, or account suspension.
+19. If you cannot perform a confirmed Booking, you must tell us as soon as you know. Cancellation by Talent may result in penalties, which may include monetary charges, a reduction to your rating, reduced visibility on the Platform, or suspension or termination of your account. REAP Holdings decides which of these, if any, apply in a given case, taking account of the circumstances and of any pattern of previous cancellations. Where you cancel, the Client or Venue receives a full refund.
 
 20. Specific cancellation, rescheduling, and equipment terms for a given Booking will be set out in the relevant Quote, Booking record, or Contract, and take precedence over the general terms in this Section in the event of conflict.
 
