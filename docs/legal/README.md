@@ -86,16 +86,37 @@ publication.** The Client/Venue items stay in the other repo's README.
   surfaced anywhere — `talent_stats` aggregates only rating and hearts, and
   `reviews_star` has no SELECT policy for `authenticated` — so the documents
   say it is collected and claim nothing about display.
-- **RackNerd is not named.** §6.2 says "A third-party infrastructure
-  provider". The agreed wording names RackNerd LLC, describes the function,
-  and gives no product name, version, hostname, IP or file path. Location USA,
-  which belongs in the cross-border section. **Still open: are the backups
-  encrypted at rest?** Do not write a security claim about them until that is
-  confirmed.
-- **Retention is vague where real figures exist.** Four cron jobs are running:
-  `purge-contact-submissions` deletes after 6 months, `purge-email-deliveries`
-  after 12 months, `prune-cron-history` after 30 days, and
-  `expire-quote-requests` expires without deleting. Put the real numbers in §8.
+- ~~**RackNerd is not named.**~~ **RESOLVED 2026-12-06.** §6.2 now names
+  RackNerd LLC with the agreed wording — function described, no product name,
+  version, hostname, IP or file path — and §7 lists it as United States.
+
+  **No encryption claim was written about the backups.** R2 encrypts stored
+  objects at rest with AES-256, confirmed from Cloudflare's documentation on
+  2026-12-06, but the dump is produced on the VPS before upload and nobody has
+  checked whether that local file persists or is encrypted. Check the VPS side
+  before writing any such sentence.
+
+- ~~**Retention is vague where real figures exist.**~~ **RESOLVED 2026-12-06.**
+  **[VERIFIED LIVE 2026-12-06]** against `cron.job` and the function bodies:
+  `purge_contact_submissions` deletes at 6 months (daily 19:30 UTC),
+  `purge_email_deliveries` at 12 months (daily 19:45 UTC),
+  `prune-cron-history` at 30 days (daily 20:00 UTC), and
+  `expire_quote_requests` runs hourly at :05 and only sets status to
+  `expired` — it deletes nothing. All four active. The email figure is now in
+  §8; the contact-form figure belongs to the website and lives in the
+  Client/Venue policy.
+
+  Also verified: `email_deliveries` has no `opened_at` or `clicked_at` column,
+  so the statement that opens and clicks are not recorded is true by
+  construction.
+
+- ⚠️ **NEW, found 2026-12-06 — a blanket encryption claim in §7.** The
+  cross-border note previously asserted "encryption in transit and at rest"
+  across all Sub-processors. That has not been verified per Sub-processor, and
+  adding RackNerd to the list would have extended it to the VPS. Narrowed to
+  "encryption at rest where the Sub-processor provides it". **Before
+  publication, verify it per Sub-processor and state it plainly, or leave the
+  narrowed wording.**
 - **Timing rules do not match the system.** `talent-terms.md` says
   cancellations "must generally be made at least 48 hours in advance".
   **[VERIFIED LIVE]** `set_request_responds_by` enforces a 120-hour minimum
