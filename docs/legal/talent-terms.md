@@ -1,4 +1,3 @@
-<!-- STATUS BANNER: do not remove. See docs/legal/README.md -->
 > **STATUS: DRAFT. NOT PUBLISHED. NOT LAWYER-REVIEWED.**
 >
 > This document is the working source of truth for its final published
