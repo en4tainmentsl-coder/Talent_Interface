@@ -178,7 +178,7 @@ We engage the following categories of Sub-processors to operate En410. Each is b
 
 - Cloudflare — content delivery, website hosting infrastructure, and encrypted private storage of verification documents.
 
-- A third-party infrastructure provider — hosting for our internal administration system, used to review profiles and verification documents.
+- RackNerd LLC — virtual private server infrastructure hosting our internal administrative system, used for identity-document review and platform operations, and holding our database backups. Located in the United States.
 
 **6.3 Legal and Business Transfers**
 
@@ -197,7 +197,7 @@ We do not sell Personal Data.
 <tbody>
 <tr class="odd">
 <td><p><strong>PDPA NOTE — Section 26 basis</strong></p>
-<p>Certain Sub-processors, including Supabase (hosted in the ap-south-1 / Mumbai region) and Cloudinary, store and process Personal Data outside Sri Lanka. REAP Holdings is a private-sector controller, not a public authority, and accordingly relies on Section 26(3)(b) of the PDPA: the transfer is necessary for the performance of our contract with you as Talent — namely, to operate your profile, process Bookings, and enable payouts. We take reasonable contractual and technical steps (including Row-Level Security and encryption in transit and at rest) with our Sub-processors to safeguard your data during and after any such transfer.</p></td>
+<p>Certain Sub-processors, including Supabase (hosted in the ap-south-1 / Mumbai region), Cloudinary, and RackNerd LLC (United States), store and process Personal Data outside Sri Lanka. REAP Holdings is a private-sector controller, not a public authority, and accordingly relies on Section 26(3)(b) of the PDPA: the transfer is necessary for the performance of our contract with you as Talent — namely, to operate your profile, process Bookings, and enable payouts. We take reasonable contractual and technical steps (including Row-Level Security, encryption in transit, and encryption at rest where the Sub-processor provides it) with our Sub-processors to safeguard your data during and after any such transfer.</p></td>
 </tr>
 </tbody>
 </table>
@@ -221,6 +221,10 @@ Consistent with Section 9 of the PDPA, we retain Personal Data only for as long 
 - Reviews: retained permanently as part of the public rating record, consistent with Section 9 of these Terms, save where removed at REAP Holdings' discretion for abuse, fraud, or manifest error.
 
 - Audit logs: retained as an immutable record for security and compliance purposes.
+
+- Email delivery records: for each message we send you we record the outcome — sent, delivered, delayed, bounced or complained — with the recipient address and, where a message bounces, the reason. These are deleted automatically 12 months after the record is created. We do not record whether you opened an email or clicked a link in it.
+
+- Scheduled job logs: the run history of our automated maintenance jobs, retained for 30 days.
 
 Upon expiry of the applicable retention period, Personal Data is securely deleted or anonymised.
 
