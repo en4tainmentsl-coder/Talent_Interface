@@ -8,7 +8,7 @@ import * as z from 'zod';
 import { Camera, Upload, Save, Loader2, CheckCircle2, X, Info, Image as ImageIcon, Edit3 } from 'lucide-react';
 import { cn } from '../utils';
 import Markdown from 'react-markdown';
-import { ARTIST_AGREEMENT } from '../constants';
+import termsMarkdown from '../../docs/legal/talent-terms.md?raw';
 import { motion, AnimatePresence } from 'motion/react';
 import { uploadToCloudinary } from '../utils/cloudinaryUpload';
 import { uploadToR2 } from '../utils/uploadToR2';
@@ -977,7 +977,7 @@ export default function ProfileEditor() {
               <div ref={agreementRef} onScroll={handleScroll}
                    className="flex-1 overflow-y-auto p-8 prose prose-slate max-w-none scroll-smooth">
                 <div className="markdown-body">
-                  <Markdown>{ARTIST_AGREEMENT}</Markdown>
+                  <Markdown>{termsMarkdown}</Markdown>
                 </div>
                 {!hasReadToBottom && (
                   <div className="sticky bottom-0 left-0 right-0 py-4 bg-gradient-to-t from-white to-transparent flex justify-center">
