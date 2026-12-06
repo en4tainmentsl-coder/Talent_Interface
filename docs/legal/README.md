@@ -117,12 +117,28 @@ publication.** The Client/Venue items stay in the other repo's README.
   "encryption at rest where the Sub-processor provides it". **Before
   publication, verify it per Sub-processor and state it plainly, or leave the
   narrowed wording.**
-- **Timing rules do not match the system.** `talent-terms.md` says
-  cancellations "must generally be made at least 48 hours in advance".
-  **[VERIFIED LIVE]** `set_request_responds_by` enforces a 120-hour minimum
-  lead time, and the Talent-cancellation model settled 2026-10-25 is a full
-  client refund with En4tainment absorbing the gateway fee and a rating
-  consequence, not a notice period.
+- ~~**Timing rules do not match the system.**~~ **RESOLVED 2026-12-06.** The
+  48-hour notice rule in `talent-terms.md` item 19 described nothing.
+  Cancellation is flat, not tiered by notice period (settled 2026-10-25): a
+  Talent cancellation gives the Client a full refund, REAP Holdings bears the
+  payment processing fee, and nothing is recovered from the Talent. No
+  48-hour rule exists and `cancel-booking` is unbuilt.
+
+  The 120-hour minimum lead time enforced by `set_request_responds_by` is a
+  *quote request* rule, not a cancellation rule. The two were being run
+  together.
+
+- ⚠️ **Item 19 now RESERVES a right that has no mechanism.** Praveen chose
+  2026-12-06 to word the consequence as penalties that "may include monetary
+  charges", rather than stating what happens today. This is deliberate
+  optionality, not a description — **nothing can currently charge a Talent.**
+  The talent debt ledger is unbuilt, payouts are manual, and the 2026-10-25
+  decision was explicitly that nothing is recovered from the Talent on their
+  own cancellation.
+
+  Two consequences to hold: the January pitch to Artists should not promise
+  they are never charged while this sentence stands, and if the right is ever
+  exercised it needs a mechanism built first. Erich owns whether it should be.
 - **Undisclosed collection.** `talent_profile_view` (admin-only since
   2026-11-01), `subscriptions`, `talent_contact`,
   `sensitive_asset_access_log`, and the `towns` location model are present in
