@@ -121,7 +121,7 @@ Where a Booking requires a formal performance contract, such contract will be ge
 
 **9. Reviews & Ratings**
 
-26. Clients who have completed a Booking with you may submit a star rating and review, including sub-ratings for stage presence, musical ability, professionalism, sound quality, and audience response.
+26. Clients who have completed a Booking with you may submit a star rating, an indication of whether they would book you again, and an optional written comment.
 
 27. Reviews are permanent once submitted and may not be edited or deleted by either party, save at the discretion of REAP Holdings in cases of abuse, fraud, or manifest error.
 

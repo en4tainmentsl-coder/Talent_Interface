@@ -88,7 +88,7 @@ To enable payouts, Talent must complete identity verification by submitting a va
 
 **3.4 Reviews & Ratings**
 
-Star ratings and written reviews submitted about you by Clients following a completed booking, including sub-ratings for stage presence, musical ability, professionalism, sound quality, and audience response.
+Star ratings submitted about you by Clients following a completed booking: a single overall rating, an indication of whether the Client would book you again, and an optional written comment.
 
 **3.5 Information Collected Automatically**
 

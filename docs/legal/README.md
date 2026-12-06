@@ -74,12 +74,18 @@ real Artists arrive in January.
 Carried over from the audit of 2026-10-19. **These must be resolved before
 publication.** The Client/Venue items stay in the other repo's README.
 
-- **Review sub-ratings do not exist.** `talent-privacy-policy.md` §3.4 and
-  `talent-terms.md` §9 describe sub-ratings for stage presence, musical
-  ability, professionalism, sound quality and audience response.
-  **[VERIFIED LIVE]** `reviews_star` has a single `rating` column plus
-  `comment` and `would_book_again`. Praveen 2026-10-19: delete the claim, do
-  not build the feature.
+- ~~**Review sub-ratings do not exist.**~~ **RESOLVED 2026-12-06.** The claim
+  is out of `talent-privacy-policy.md` §3.4 and `talent-terms.md` §9 item 26.
+  **[VERIFIED LIVE 2026-12-06]** `reviews_star` holds `rating` (smallint, not
+  null), `comment` (text, nullable) and `would_book_again` (boolean, not
+  null) — no sub-ratings. Praveen 2026-10-19: delete the claim, do not build
+  the feature.
+
+  Found while fixing it: `would_book_again` is collected on **every** review
+  and was disclosed in neither document. Both now name it. It is not currently
+  surfaced anywhere — `talent_stats` aggregates only rating and hearts, and
+  `reviews_star` has no SELECT policy for `authenticated` — so the documents
+  say it is collected and claim nothing about display.
 - **RackNerd is not named.** §6.2 says "A third-party infrastructure
   provider". The agreed wording names RackNerd LLC, describes the function,
   and gives no product name, version, hostname, IP or file path. Location USA,
