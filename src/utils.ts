@@ -11,3 +11,10 @@ export function formatCurrency(amount: number) {
     currency: 'LKR',
   }).format(amount);
 }
+
+export function stripInternalNotice(md: string): string {
+  if (!md.trimStart().startsWith('>')) return md;
+  const marker = '\n---\n';
+  const i = md.indexOf(marker);
+  return i === -1 ? md : md.slice(i + marker.length).trimStart();
+}

@@ -2,6 +2,7 @@ import React from 'react';
 import Markdown from 'react-markdown';
 import termsMarkdown from '../../docs/legal/talent-terms.md?raw';
 import { FileText } from 'lucide-react';
+import { stripInternalNotice } from '../utils';
 import Page from './Page';
 
 export default function Agreement() {
@@ -18,8 +19,8 @@ export default function Agreement() {
       </div>
 
       <div className="bg-white border rounded-[2.5rem] p-10 shadow-sm">
-        <div className="prose prose-slate max-w-none markdown-body">
-          <Markdown>{termsMarkdown}</Markdown>
+        <div className="legal-doc">
+          <Markdown>{stripInternalNotice(termsMarkdown)}</Markdown>
         </div>
       </div>
 
