@@ -30,13 +30,13 @@ Effective Date: \[DATE\] · Last Updated: \[DATE\]
 
 *Revised to align with PDPA-related system changes — see change log at end of document.*
 
-**1. Acceptance of Terms**
+## 1. Acceptance of Terms
 
 These Terms and Conditions (“Terms”) form a binding agreement between you (“Talent”, “Artist”, “you”) and REAP Holdings (Pvt) Ltd., a company incorporated in Sri Lanka bearing registration number \[REGISTRATION NUMBER\], with its registered address at \[REGISTERED ADDRESS\] (“REAP Holdings”, “Company”, “we”, “us”, “our”), governing your access to and use of the En410 application (“En410”, “App”, “Platform”). By creating an account, clicking “I Agree”, or otherwise using En410, you accept these Terms in full, together with our Privacy Policy.
 
 If you do not agree to these Terms, you must not register for or use En410.
 
-**2. Definitions**
+## 2. Definitions
 
 - Talent — a performer, artist, band, or ensemble registered on En410 to offer performance services.
 
@@ -54,7 +54,7 @@ If you do not agree to these Terms, you must not register for or use En410.
 
 - Personal Data, Processing, Data Subject, Controller — as defined in the Personal Data Protection Act, No. 9 of 2022 of Sri Lanka (“PDPA”) and as further explained in our Privacy Policy.
 
-**3. Eligibility & Account Registration**
+## 3. Eligibility & Account Registration
 
 1.  You must be at least 18 years of age to register as Talent. En410 does not currently offer a registration pathway for individuals under 18, including with parental or guardian consent.
 
@@ -68,7 +68,7 @@ If you do not agree to these Terms, you must not register for or use En410.
 
 6.  Where REAP Holdings becomes aware that an account was registered by a person under 18, the account will be suspended pending verification and, where confirmed, the associated Personal Data will be handled in accordance with Section 12 of our Privacy Policy.
 
-**4. Identity Verification (KYC)**
+## 4. Identity Verification (KYC)
 
 7.  To receive payouts through the Platform, you must complete identity verification (“KYC”) by submitting a valid National Identity Card or equivalent government-issued identification.
 
@@ -80,7 +80,7 @@ If you do not agree to these Terms, you must not register for or use En410.
 
 11. KYC documentation is stored under authenticated, non-public access and is processed strictly for the purpose of identity verification and payout enablement, as described in our Privacy Policy.
 
-**5. Talent Profile & Public Listing**
+## 5. Talent Profile & Public Listing
 
 12. You are responsible for the accuracy of your public profile, including your stage name, bio, pricing, genres, media, and availability.
 
@@ -90,7 +90,7 @@ If you do not agree to these Terms, you must not register for or use En410.
 
 15. You must not upload content that is unlawful, infringing, defamatory, sexually explicit, or that you do not have the rights to use.
 
-**6. Quotes, Bookings & Availability**
+## 6. Quotes, Bookings & Availability
 
 16. You may respond to open Quote Requests from Clients/Venues by submitting a Quote specifying your quoted amount, applicable travel and equipment fees, and any terms.
 
@@ -102,7 +102,7 @@ If you do not agree to these Terms, you must not register for or use En410.
 
 20. Specific cancellation, rescheduling, and equipment terms for a given Booking will be set out in the relevant Quote, Booking record, or Contract, and take precedence over the general terms in this Section in the event of conflict.
 
-**7. Fees & Payouts**
+## 7. Fees & Payouts
 
 21. REAP Holdings charges an En4tainment Service Fee of 10% of your performance fee for each Booking. The En4tainment Service Fee is calculated on your performance fee only — travel, meals and accommodation amounts are paid to you in full and are not subject to it. The En4tainment Service Fee and your resulting net payout are both shown to you before you submit a Quote, and are reflected in the Booking’s payout figures.
 
@@ -114,11 +114,11 @@ If you do not agree to these Terms, you must not register for or use En410.
 
 25. All amounts are recorded in the currency specified at the time of the transaction. Where currency conversion is required, prevailing rates at the time of processing will apply.
 
-**8. Contracts**
+## 8. Contracts
 
 Where a Booking requires a formal performance contract, such contract will be generated and made available to you within the App for review and signature. The contract's specific terms (fees, cancellation policy, equipment requirements, technical riders) shall govern that Booking to the extent they are more specific than these Terms. Contracts progress through the following states: draft, sent, signed, expired, or voided.
 
-**9. Reviews & Ratings**
+## 9. Reviews & Ratings
 
 26. Clients who have completed a Booking with you may submit a star rating, an indication of whether they would book you again, and an optional written comment.
 
@@ -126,7 +126,7 @@ Where a Booking requires a formal performance contract, such contract will be ge
 
 28. You may not solicit, pay for, or otherwise manipulate reviews. Doing so is grounds for account suspension or termination.
 
-**10. Conduct, Safety & Prohibited Activity**
+## 10. Conduct, Safety & Prohibited Activity
 
 You agree that you will not:
 
@@ -142,21 +142,21 @@ You agree that you will not:
 
 Violation of this Section may result in immediate suspension or termination of your account, forfeiture of pending payouts to the extent permitted by law, and referral to law enforcement where appropriate.
 
-**11. Independent Contractor Status**
+## 11. Independent Contractor Status
 
 You are an independent contractor engaging with Clients and Venues through the Platform. Nothing in these Terms creates an employment, partnership, joint venture, or agency relationship between you and REAP Holdings. You are solely responsible for your own tax obligations, business registrations, insurance, and compliance with applicable laws relating to your performance services.
 
-**12. Intellectual Property**
+## 12. Intellectual Property
 
 29. You retain ownership of your original creative content (music, performances, recordings). By uploading content to En410, you grant REAP Holdings the licence described in Section 5(2).
 
 30. The En410 App, En4tainment website, and all associated software, design, trademarks, and platform content are the exclusive property of REAP Holdings and may not be copied, reverse-engineered, or reproduced without written consent.
 
-**13. Your Data Protection Rights**
+## 13. Your Data Protection Rights
 
 As a Talent using En410, you have rights under the PDPA in relation to your Personal Data, including rights of access, rectification, erasure, and withdrawal of consent, as described in full in our Privacy Policy. Written requests to exercise these rights will be acknowledged and responded to within twenty-one (21) working days, in accordance with Section 17 of the PDPA.
 
-**14. Disclaimers & Limitation of Liability**
+## 14. Disclaimers & Limitation of Liability
 
 31. The Platform is provided “as is” and “as available”. REAP Holdings does not guarantee that Bookings will be available, that Clients/Venues will honour their obligations, or that the App will be uninterrupted or error-free.
 
@@ -166,11 +166,11 @@ As a Talent using En410, you have rights under the PDPA in relation to your Pers
 
 34. REAP Holdings is not liable for indirect, incidental, special, or consequential damages, including loss of income or reputational harm, arising from your use of the Platform.
 
-**15. Indemnification**
+## 15. Indemnification
 
 You agree to indemnify and hold harmless REAP Holdings, its directors, officers, and employees from any claims, damages, liabilities, and expenses (including reasonable legal fees) arising from your breach of these Terms, your performance services, or your violation of any law or third-party right.
 
-**16. Suspension & Termination**
+## 16. Suspension & Termination
 
 35. You may deactivate your account at any time by contacting support, subject to settlement of any outstanding Bookings and payouts.
 
@@ -180,11 +180,11 @@ You agree to indemnify and hold harmless REAP Holdings, its directors, officers,
 
 38. Following termination, your Personal Data will be retained or deleted in accordance with the retention schedule set out in our Privacy Policy, subject to any applicable legal-hold obligations.
 
-**17. Changes to These Terms**
+## 17. Changes to These Terms
 
 REAP Holdings may amend these Terms from time to time. Material changes will be communicated via in-app notification or email. Continued use of En410 after such changes take effect constitutes your acceptance of the amended Terms.
 
-**18. Governing Law & Dispute Resolution**
+## 18. Governing Law & Dispute Resolution
 
 39. These Terms are governed by the laws of Sri Lanka.
 
@@ -192,7 +192,7 @@ REAP Holdings may amend these Terms from time to time. Material changes will be 
 
 41. Nothing in this Section prevents either party from seeking urgent injunctive relief from a court of competent jurisdiction in Sri Lanka.
 
-**19. Contact**
+## 19. Contact
 
 - Company: REAP Holdings (Pvt) Ltd.
 
@@ -204,11 +204,11 @@ REAP Holdings may amend these Terms from time to time. Material changes will be 
 
 - Data Protection Contact: \[privacy@en4tainment.com\]
 
-**20. Entire Agreement**
+## 20. Entire Agreement
 
 These Terms, together with our Privacy Policy and any Booking-specific Contract, constitute the entire agreement between you and REAP Holdings regarding your use of En410, and supersede any prior agreements or understandings, whether written or oral.
 
-**Change Log — PDPA Alignment Revision**
+## Change Log — PDPA Alignment Revision
 
 - Added express cross-reference to PDPA definitions and Privacy Policy in Section 2.
 
@@ -222,7 +222,7 @@ These Terms, together with our Privacy Policy and any Booking-specific Contract,
 
 - Filled in the missing Section 7 Commission-disclosure clause (previously blank in the source document) by cross-referencing the Commission definition and disclosure-at-quoting mechanism already established in Sections 2 and 7(1).
 
-**Change Log — Commission Disclosure Amendment, 2 November 2026**
+## Change Log — Commission Disclosure Amendment, 2 November 2026
 
 - Section 2 (Definitions): replaced the Commission definition. The previous wording described Commission as a percentage of the "gross booking amount" — an incorrect base. Commission is charged on the Talent's performance fee only.
 
@@ -230,7 +230,7 @@ These Terms, together with our Privacy Policy and any Booking-specific Contract,
 
 - Section 7(21): the clause now commits to showing the Talent both the Commission and the resulting net payout before a Quote is submitted.
 
-**Change Log — Terminology Alignment, 29 November 2026**
+## Change Log — Terminology Alignment, 29 November 2026
 
 - The defined term "Commission" is renamed **"En4tainment Service Fee"** throughout, with no change to the rate, the base, or any obligation under these Terms.
 - The rename aligns the documents with what En410 has always displayed to Talent on a Quote. A defined term in a contract that the product calls something else is a dispute risk rather than a style preference.
