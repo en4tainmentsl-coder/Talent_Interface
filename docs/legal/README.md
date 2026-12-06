@@ -112,3 +112,29 @@ security claims.
 
 **Documents change in the same PR as the behaviour they describe.** That is why
 they are in this repo.
+
+---
+
+## Provenance
+
+Both documents were converted from their `PDPA_Revised` .docx sources on
+2026-11-01, superseding the earlier `.txt` originals:
+
+| File | Converted from |
+|---|---|
+| `talent-privacy-policy.md` | `Talent_Privacy_Policy_PDPA_Revised.docx` |
+| `talent-terms.md` | `Talent_Terms_and_Conditions_PDPA_Revised.docx` |
+
+The `.txt` originals are deliberately **not** in the repo. Keeping both
+versions is how the calendar disclosure was silently lost during the last
+revision — two sources, one of them stale, and nothing to say which was
+current.
+
+Each document carries a change log recording the PDPA alignment revision made
+before conversion. Changes after 2026-11-01 are in git history. The documents
+moved here from Audience-Interface on 2026-12-06; history before that date is
+in that repo.
+
+This section used to sit at the foot of each document, where `/agreement`
+rendered it to Artists — engineering notes inside a legal document. Moved here
+2026-12-06.
