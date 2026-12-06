@@ -4,6 +4,7 @@ import { TrendingUp, Calendar, MapPin, DollarSign, ArrowUpRight, Loader2, Star, 
 import { format } from 'date-fns';
 import { formatCurrency } from '../utils';
 import CalendarPreview from './CalendarPreview';
+import Page from './Page';
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(true);
@@ -76,7 +77,7 @@ export default function Dashboard() {
   if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin" /></div>;
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-8">
+    <Page width="wide" className="space-y-8">
       <div className="flex items-center justify-between">
         <h1 className="text-4xl font-bold tracking-tight">Artist Dashboard</h1>
         <div className="text-sm text-gray-500 hidden sm:block">Welcome back, {format(new Date(), 'MMMM do')}</div>
@@ -168,7 +169,7 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
-    </div>
+    </Page>
   );
 }
 
