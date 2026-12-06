@@ -1,4 +1,4 @@
-<!-- STATUS BANNER -- do not remove. See docs/legal/README.md -->
+<!-- STATUS BANNER: do not remove. See docs/legal/README.md -->
 > **STATUS: DRAFT. NOT PUBLISHED. NOT LAWYER-REVIEWED.**
 >
 > This document is the working source of truth for its final published
@@ -236,15 +236,3 @@ These Terms, together with our Privacy Policy and any Booking-specific Contract,
 - The defined term "Commission" is renamed **"En4tainment Service Fee"** throughout, with no change to the rate, the base, or any obligation under these Terms.
 - The rename aligns the documents with what En410 has always displayed to Talent on a Quote. A defined term in a contract that the product calls something else is a dispute risk rather than a style preference.
 - Earlier change log entries are left in the wording used at the time and are deliberately not rewritten.
-
----
-
-## Provenance
-
-Converted from `Talent_Terms_and_Conditions_PDPA_Revised.docx` on 2026-11-01, the PDPA-revised draft that supersedes
-the earlier `.txt` original. The `.txt` versions are **not** in this repo
-deliberately — keeping both is how the calendar disclosure was silently lost
-during the last revision.
-
-The change log at the end of this document records the PDPA alignment revision
-made before conversion. Changes made after 2026-11-01 are in git history.

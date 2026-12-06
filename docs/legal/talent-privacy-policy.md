@@ -1,4 +1,4 @@
-<!-- STATUS BANNER -- do not remove. See docs/legal/README.md -->
+<!-- STATUS BANNER: do not remove. See docs/legal/README.md -->
 > **STATUS: DRAFT. NOT PUBLISHED. NOT LAWYER-REVIEWED.**
 >
 > This document is the working source of truth for its final published
@@ -305,15 +305,3 @@ You may also lodge a complaint directly with the Data Protection Authority of Sr
 - Added explicit children's data / minor-Talent eligibility statement aligned to current 18+ registration policy, with a forward note for any future minor pathway (Section 12).
 
 - Added breach notification reference to Section 23 of the PDPA (Section 9).
-
----
-
-## Provenance
-
-Converted from `Talent_Privacy_Policy_PDPA_Revised.docx` on 2026-11-01, the PDPA-revised draft that supersedes
-the earlier `.txt` original. The `.txt` versions are **not** in this repo
-deliberately — keeping both is how the calendar disclosure was silently lost
-during the last revision.
-
-The change log at the end of this document records the PDPA alignment revision
-made before conversion. Changes made after 2026-11-01 are in git history.
