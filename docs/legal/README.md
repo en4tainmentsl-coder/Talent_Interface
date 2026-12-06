@@ -156,6 +156,11 @@ security claims.
 **Documents change in the same PR as the behaviour they describe.** That is why
 they are in this repo.
 
+**No HTML comments in these documents.** `react-markdown` does not render raw
+HTML and does not drop it either — it passes it through as text, so a comment
+is printed on the page. A `<!-- STATUS BANNER -->` marker did exactly that at
+`/agreement` on 2026-12-06. The visible blockquote banner is the marker.
+
 ---
 
 ## Provenance
