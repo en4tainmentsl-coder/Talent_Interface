@@ -560,7 +560,8 @@ export default function ProfileEditor() {
 
   if (approvalStatus === 'approved' && !isEditing) {
     return (
-      <div className="max-w-2xl mx-auto p-10 bg-white shadow-xl rounded-3xl my-10 text-center space-y-4">
+      <Page width="narrow">
+      <div className="p-10 bg-white shadow-xl rounded-3xl text-center space-y-4">
         <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto" />
         <h1 className="text-3xl font-bold">Your profile is live</h1>
         <p className="text-gray-500">Your talent profile has been approved and is published on the public site.</p>
@@ -572,16 +573,19 @@ export default function ProfileEditor() {
           Edit Details
         </button>
       </div>
+      </Page>
     );
   }
 
   if (approvalStatus === 'pending_approval') {
     return (
-      <div className="max-w-2xl mx-auto p-10 bg-white shadow-xl rounded-3xl my-10 text-center space-y-4">
+      <Page width="narrow">
+      <div className="p-10 bg-white shadow-xl rounded-3xl text-center space-y-4">
         <Loader2 className="w-12 h-12 text-gray-400 mx-auto" />
         <h1 className="text-3xl font-bold">Under review</h1>
         <p className="text-gray-500">Your profile has been submitted and is awaiting admin approval. We'll email you once it's reviewed.</p>
       </div>
+      </Page>
     );
   }
 
