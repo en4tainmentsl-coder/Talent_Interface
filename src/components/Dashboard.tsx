@@ -4,6 +4,7 @@ import { TrendingUp, Calendar, MapPin, DollarSign, ArrowUpRight, Loader2, Star, 
 import { format } from 'date-fns';
 import { formatCurrency } from '../utils';
 import CalendarPreview from './CalendarPreview';
+import StatCard from './StatCard';
 import Page from './Page';
 
 export default function Dashboard() {
@@ -84,57 +85,34 @@ export default function Dashboard() {
       </div>
 
       {/* Stats Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-black text-white p-8 rounded-[2rem] space-y-4 shadow-xl">
-          <div className="flex items-center justify-between">
-            <div className="p-3 bg-white/10 rounded-2xl">
-              <Clock className="w-6 h-6 text-white" />
-            </div>
-            <span className="text-xs font-bold uppercase tracking-widest text-white/50">Upcoming</span>
-          </div>
-          <div>
-            <div className="text-4xl font-bold">{stats.upcomingGigs}</div>
-            <p className="text-white/40 text-sm mt-1 font-medium">Confirmed events</p>
-          </div>
-        </div>
-
-        <div className="bg-emerald-500 text-white p-8 rounded-[2rem] space-y-4 shadow-xl">
-          <div className="flex items-center justify-between">
-            <div className="p-3 bg-white/10 rounded-2xl">
-              <CheckCircle2 className="w-6 h-6 text-white" />
-            </div>
-            <span className="text-xs font-bold uppercase tracking-widest text-white/50">Completed</span>
-          </div>
-          <div>
-            <div className="text-4xl font-bold">{stats.completedGigs}</div>
-            <p className="text-white/40 text-sm mt-1 font-medium">Delivered</p>
-          </div>
-        </div>
-
-        <div className="bg-white border p-8 rounded-[2rem] space-y-4 shadow-sm hover:shadow-md transition-shadow">
-          <div className="flex items-center justify-between">
-            <div className="p-3 bg-emerald-50 rounded-2xl">
-              <DollarSign className="w-6 h-6 text-emerald-600" />
-            </div>
-            <span className="text-xs font-bold uppercase tracking-widest text-gray-400">Earnings</span>
-          </div>
-          <div>
-            <div className="text-4xl font-bold text-black">{formatCurrency(stats.totalEarnings)}</div>
-            <p className="text-gray-400 text-sm mt-1 font-medium">Total payouts</p>
-          </div>
-        </div>
-
-        <div className="bg-white border p-8 rounded-[2rem] space-y-4 shadow-sm hover:shadow-md transition-shadow">
-          <div className="flex items-center justify-between">
-            <div className="p-3 bg-yellow-50 rounded-2xl">
-              <Star className="w-6 h-6 text-yellow-500 fill-yellow-500" />
-            </div>
-            <span className="text-xs font-bold uppercase tracking-widest text-gray-400">Rating</span>
-          </div>
-          <div>
-            <div className="text-4xl font-bold text-black">{stats.starRating}</div>
-            <p className="text-gray-400 text-sm mt-1 font-medium">Avg feedback</p>
-          </div>
+      <div className="@container">
+        <div className="grid grid-cols-1 @md:grid-cols-2 @4xl:grid-cols-4 gap-4 @md:gap-6">
+          <StatCard
+            tone="dark"
+            icon={<Clock className="w-6 h-6" />}
+            value={String(stats.upcomingGigs)}
+            caption="Confirmed events"
+          />
+          <StatCard
+            tone="accent"
+            icon={<CheckCircle2 className="w-6 h-6" />}
+            value={String(stats.completedGigs)}
+            caption="Delivered"
+          />
+          <StatCard
+            tone="plain"
+            iconClassName="bg-emerald-50"
+            icon={<DollarSign className="w-6 h-6 text-emerald-600" />}
+            value={formatCurrency(stats.totalEarnings)}
+            caption="Total payouts"
+          />
+          <StatCard
+            tone="plain"
+            iconClassName="bg-yellow-50"
+            icon={<Star className="w-6 h-6 text-yellow-500 fill-yellow-500" />}
+            value={String(stats.starRating)}
+            caption="Avg feedback"
+          />
         </div>
       </div>
 
@@ -170,25 +148,5 @@ export default function Dashboard() {
         </div>
       </div>
     </Page>
-  );
-}
-
-function CheckCircle(props: any) {
-  return (
-    <svg
-      {...props}
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-      <polyline points="22 4 12 14.01 9 11.01" />
-    </svg>
   );
 }
