@@ -12,7 +12,7 @@ export default function Dashboard() {
   const [stats, setStats] = useState({
     upcomingGigs: 0,
     completedGigs: 0,
-    starRating: 4.8,
+    rating: null as { average: number; count: number } | null,
     totalEarnings: 0,
   });
   const [recentTransactions, setRecentTransactions] = useState<any[]>([]);
@@ -67,9 +67,29 @@ export default function Dashboard() {
       .order('created_at', { ascending: false });
 
     if (earningsData) {
-      const total = earningsData.reduce((sum, t) => sum + (t.amount || 0), 0);
+      const total = earningsData.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
       setStats(prev => ({ ...prev, totalEarnings: total }));
       setRecentTransactions(earningsData.slice(0, 5));
+    }
+
+    // talent_stats carries one row per rated talent. No row, or rating_count 0,
+    // means genuinely unrated - which is not the same as a rating of zero.
+    const { data: statsRow, error: statsError } = await supabase
+      .from('talent_stats')
+      .select('rating_average, rating_count')
+      .eq('talent_id', talentId)
+      .maybeSingle();
+
+    if (statsError) {
+      console.error('talent_stats read failed', statsError);
+    } else if (statsRow && (statsRow.rating_count ?? 0) > 0) {
+      setStats(prev => ({
+        ...prev,
+        rating: {
+          average: Number(statsRow.rating_average),
+          count: Number(statsRow.rating_count),
+        },
+      }));
     }
 
     setLoading(false);
@@ -110,8 +130,12 @@ export default function Dashboard() {
             tone="plain"
             iconClassName="bg-yellow-50"
             icon={<Star className="w-6 h-6 text-yellow-500 fill-yellow-500" />}
-            value={String(stats.starRating)}
-            caption="Avg feedback"
+            value={stats.rating ? stats.rating.average.toFixed(1) : 'No ratings yet'}
+            caption={
+              stats.rating
+                ? `From ${stats.rating.count} ${stats.rating.count === 1 ? 'rating' : 'ratings'}`
+                : 'After your first completed gig'
+            }
           />
         </div>
       </div>
