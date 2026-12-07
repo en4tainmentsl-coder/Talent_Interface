@@ -37,7 +37,7 @@ function valueSize(value: string): string {
   if (value.length <= 8) return 'text-3xl';
   if (value.length <= 12) return 'text-2xl';
   if (value.length <= 14) return 'text-xl';
-  return 'text-lg';
+  return 'text-base';
 }
 
 export default function StatCard({
