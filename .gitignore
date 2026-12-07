@@ -9,3 +9,7 @@ coverage/
 # Supabase CLI scratch directory — created by `functions download`/`deploy`,
 # never meant to be committed
 supabase/.temp/
+
+# Deno lockfile — written by the Supabase CLI when bundling Edge Functions,
+# not used by the app's own npm build
+deno.lock
