@@ -116,8 +116,9 @@ export default function Settings() {
 
   if (doneAt) {
     return (
-      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-        className="max-w-2xl mx-auto bg-white rounded-2xl border p-8 text-center">
+      <Page width="narrow">
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+          className="bg-white rounded-2xl border p-8 text-center">
         <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-4" />
         <h2 className="text-xl font-bold mb-2">Your request has been received</h2>
         <p className="text-gray-600">
@@ -127,7 +128,8 @@ export default function Settings() {
         <p className="text-sm text-gray-500 mt-4">
           Changed your mind? Reply to that email before the date above.
         </p>
-      </motion.div>
+        </motion.div>
+      </Page>
     );
   }
 
