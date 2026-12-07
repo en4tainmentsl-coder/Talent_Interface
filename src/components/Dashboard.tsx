@@ -16,6 +16,7 @@ export default function Dashboard() {
     totalEarnings: 0,
   });
   const [recentTransactions, setRecentTransactions] = useState<any[]>([]);
+  const [failed, setFailed] = useState({ bookings: false, earnings: false });
 
   useEffect(() => {
     fetchDashboardData();
@@ -28,11 +29,18 @@ export default function Dashboard() {
     // bookings.talent_id and talent_payout_transactions.talent_id reference
     // profiles_talent.id, NOT the auth user id. Filtering on user.id matched
     // nothing and returned zero rows silently.
-    const { data: talentProfile } = await supabase
+    const { data: talentProfile, error: profileError } = await supabase
       .from('profiles_talent')
       .select('id')
       .eq('user_id', user.id)
       .maybeSingle();
+
+    if (profileError) {
+      console.error('profiles_talent read failed', profileError);
+      setFailed({ bookings: true, earnings: true });
+      setLoading(false);
+      return;
+    }
 
     if (!talentProfile) {
       setLoading(false);
@@ -41,10 +49,15 @@ export default function Dashboard() {
     const talentId = talentProfile.id;
 
     // Fetch Bookings for stats
-    const { data: bookingsData } = await supabase
+    const { data: bookingsData, error: bookingsError } = await supabase
       .from('bookings')
       .select('booking_status')
       .eq('talent_id', talentId);
+
+    if (bookingsError) {
+      console.error('bookings read failed', bookingsError);
+      setFailed(prev => ({ ...prev, bookings: true }));
+    }
 
     if (bookingsData) {
       // booking_status enum: pending, confirmed, cancelled, completed, disputed.
@@ -60,11 +73,16 @@ export default function Dashboard() {
     }
 
     // Fetch Earnings
-    const { data: earningsData } = await supabase
+    const { data: earningsData, error: earningsError } = await supabase
       .from('talent_payout_transactions')
       .select('*')
       .eq('talent_id', talentId)
       .order('created_at', { ascending: false });
+
+    if (earningsError) {
+      console.error('talent_payout_transactions read failed', earningsError);
+      setFailed(prev => ({ ...prev, earnings: true }));
+    }
 
     if (earningsData) {
       const total = earningsData.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
@@ -82,7 +100,7 @@ export default function Dashboard() {
 
     if (statsError) {
       console.error('talent_stats read failed', statsError);
-    } else if (statsRow && (statsRow.rating_count ?? 0) > 0) {
+    } else if (statsRow && (statsRow.rating_count ?? 0) > 0 && statsRow.rating_average != null) {
       setStats(prev => ({
         ...prev,
         rating: {
@@ -106,24 +124,24 @@ export default function Dashboard() {
 
       {/* Stats Grid */}
       <div className="@container">
-        <div className="grid grid-cols-1 @md:grid-cols-2 @4xl:grid-cols-4 gap-4 @md:gap-6">
+        <div className="grid grid-cols-1 @sm:grid-cols-2 @4xl:grid-cols-4 gap-4 @sm:gap-6">
           <StatCard
             tone="dark"
             icon={<Clock className="w-6 h-6" />}
-            value={String(stats.upcomingGigs)}
+            value={failed.bookings ? 'Unavailable' : String(stats.upcomingGigs)}
             caption="Confirmed events"
           />
           <StatCard
             tone="accent"
             icon={<CheckCircle2 className="w-6 h-6" />}
-            value={String(stats.completedGigs)}
+            value={failed.bookings ? 'Unavailable' : String(stats.completedGigs)}
             caption="Delivered"
           />
           <StatCard
             tone="plain"
             iconClassName="bg-emerald-50"
             icon={<DollarSign className="w-6 h-6 text-emerald-600" />}
-            value={formatCurrency(stats.totalEarnings)}
+            value={failed.earnings ? 'Unavailable' : formatCurrency(stats.totalEarnings)}
             caption="Total payouts"
           />
           <StatCard
