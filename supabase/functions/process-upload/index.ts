@@ -59,6 +59,19 @@ const CLOUDINARY_TYPES = [
 // have no shared module, so if either changes, check the other.
 const MAX_BYTES = 5 * 1024 * 1024 // 5 MiB
 
+// ── Staging slot for a feature photo awaiting review ───────────────────────
+// A replacement feature photo is stored at 100 + slot, so the live photo keeps
+// its slot and stays public until the replacement is approved.
+// uq_talent_media_slot is UNIQUE (talent_id, sort_order), so the two cannot
+// share a slot — and deleting the live one first is exactly what used to leave
+// the public profile with a blank.
+//
+// DUPLICATED IN record_talent_edit_review (Audience-Interface migration
+// 20261212053000), which subtracts the offset on approval. The two have no
+// shared module. If it changes there, change it here in the same PR.
+const STAGING_OFFSET    = 100
+const FEATURE_SLOT_COUNT = 3
+
 // ── Caller namespace ───────────────────────────────────────────────────────
 // cloudinary-sign generates public_id as `<prefix>_<uuid>` where prefix is an
 // HMAC of the caller's auth uid, and Cloudinary returns it folder-qualified as
@@ -357,12 +370,15 @@ Deno.serve(async (req: Request) => {
       return json({ success: true, asset_type, storage: 'cloudinary', pending_review: true })
     }
 
-    // ── Talent portfolio (feature photos + gallery) ───────────────────
+        // ── Talent portfolio (feature photos + gallery) ───────────────────
     // a_set_talent_media_approval makes the row born pending when the profile
     // is approved (Task 5). A pending image needs an edit for a reviewer to
     // act on, or it sits invisible with nothing to approve — so the slot is
     // created here when there is none, and joined when a pending one exists.
     // Joining does not modify the edit, so the frozen-edit rule holds.
+    //
+    // On an approved profile a feature photo also goes to a staging slot, so
+    // the photo it replaces stays public until two reviewers say otherwise.
     if (asset_type === 'talent_portfolio') {
       const { data: talent } = await admin
         .from('profiles_talent')
@@ -372,11 +388,28 @@ Deno.serve(async (req: Request) => {
 
       if (!talent?.id) return json({ error: 'No talent profile for this user' }, 400)
 
+      const resolvedMediaType = media_type ?? 'gallery'
+      const requestedSlot = Number.isInteger(sort_order) ? Number(sort_order) : 0
+
+      // Applying the offset is the server's job. A client that could send 100
+      // itself would be able to park a photo outside the slots the editor
+      // shows, and the apply would later move it into a slot nobody reviewed
+      // it for.
+      if (requestedSlot < 0 || requestedSlot >= STAGING_OFFSET) {
+        return json({ error: 'sort_order is out of range' }, 400)
+      }
+      if (resolvedMediaType === 'profile_photo' && requestedSlot >= FEATURE_SLOT_COUNT) {
+        return json({ error: `Feature photos use slots 0 to ${FEATURE_SLOT_COUNT - 1}` }, 400)
+      }
+
       const approved = talent.approval_status === 'approved'
+      const staged   = approved && resolvedMediaType === 'profile_photo'
+      const slot     = staged ? STAGING_OFFSET + requestedSlot : requestedSlot
+
       let slotCreated = false
 
       if (approved) {
-        const { data: slot } = await admin
+        const { data: edit } = await admin
           .from('talent_profile_edits')
           .select('status')
           .eq('talent_id', talent.id)
@@ -385,7 +418,7 @@ Deno.serve(async (req: Request) => {
         // A rejected edit occupies the slot and can never be approved
         // (record_talent_edit_review refuses a status other than pending), so
         // an image joined to it would be stranded. The talent clears it first.
-        if (slot?.status === 'rejected') {
+        if (edit?.status === 'rejected') {
           const cleaned = await destroyCloudinaryAsset(public_id)
           console.error('process-upload: portfolio upload refused, rejected edit in slot',
             { cloudinary_cleanup: cleaned })
@@ -395,12 +428,33 @@ Deno.serve(async (req: Request) => {
           }, 409)
         }
 
+        // One pending version per position. A second replacement before the
+        // first is reviewed would hit uq_talent_media_slot anyway — this says
+        // why, instead of surfacing a constraint name.
+        if (staged) {
+          const { data: existingStaged } = await admin
+            .from('talent_media')
+            .select('id')
+            .eq('talent_id', talent.id)
+            .eq('sort_order', slot)
+            .maybeSingle()
+
+          if (existingStaged) {
+            const cleaned = await destroyCloudinaryAsset(public_id)
+            console.error('process-upload: a replacement for this slot already awaits review',
+              { slot: requestedSlot, cloudinary_cleanup: cleaned })
+            return json({
+              error: 'A new photo for this position is already awaiting review.',
+            }, 409)
+          }
+        }
+
         // The slot is created BEFORE the image row, deliberately. The other
         // order risks an invisible image with nothing to approve, which is the
-        // orphan state this task exists to remove. This order risks an empty
+        // orphan state Task 7a exists to remove. This order risks an empty
         // pending edit, which the talent can see and withdraw — and which is
         // undone below anyway.
-        if (!slot) {
+        if (!edit) {
           const { error: editError } = await admin
             .from('talent_profile_edits')
             .insert({ talent_id: talent.id, proposed: {} })
@@ -424,12 +478,12 @@ Deno.serve(async (req: Request) => {
           cloudinary_public_id:  public_id,
           cloudinary_secure_url: secure_url,
           resource_type:         resolvedResourceType,
-          media_type:            media_type ?? 'gallery',
+          media_type:            resolvedMediaType,
           format:                format ?? null,
           folder:                'en410/portfolio',
           bytes:                 bytes ?? null,
           title:                 title ?? null,
-          sort_order:            sort_order ?? 0,
+          sort_order:            slot,
         })
 
       if (error) {
@@ -461,6 +515,10 @@ Deno.serve(async (req: Request) => {
         asset_type,
         storage: 'cloudinary',
         pending_review: approved,
+        // The slot the talent asked for, not the staging row's sort_order.
+        // The offset is an implementation detail of the review path.
+        slot: requestedSlot,
+        staged,
       })
     }
     

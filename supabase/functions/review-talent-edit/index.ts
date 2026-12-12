@@ -61,6 +61,51 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const REASONS = ['documents_unclear', 'identity_mismatch', 'incomplete_profile',
                  'unsuitable_content', 'duplicate_account', 'other']
 
+// Destroys a Cloudinary asset that no row points at any more.
+//
+// DUPLICATED FROM process-upload, which uses the identical call to clean up
+// after a refused upload. The two functions share no module. Both mirror
+// cloudinary-delete's proven pattern: the Admin API DELETE endpoint rather
+// than POST /destroy, which returns "not found" for assets that demonstrably
+// exist when the account is in dynamic folder mode; and the per-asset outcome
+// in the body is checked, because Cloudinary can return 200 with a false
+// 'not_found' for an asset that is still live.
+async function destroyCloudinaryAsset(publicId: string): Promise<boolean> {
+  const cloudName = Deno.env.get('CLOUDINARY_CLOUD_NAME')
+  const apiKey    = Deno.env.get('CLOUDINARY_API_KEY')
+  const apiSecret = Deno.env.get('CLOUDINARY_API_SECRET')
+
+  if (!cloudName || !apiKey || !apiSecret) {
+    console.error('review-talent-edit: missing Cloudinary env vars, cannot clean up', publicId)
+    return false
+  }
+
+  const authBasic = btoa(`${apiKey}:${apiSecret}`)
+  const url = new URL(`https://api.cloudinary.com/v1_1/${cloudName}/resources/image/upload`)
+  url.searchParams.append('public_ids[]', publicId)
+
+  try {
+    const res = await fetch(url.toString(), {
+      method: 'DELETE',
+      headers: { Authorization: `Basic ${authBasic}` },
+    })
+    if (!res.ok) {
+      console.error('review-talent-edit: Cloudinary cleanup HTTP error', res.status, publicId)
+      return false
+    }
+    const data = await res.json()
+    const outcome = data?.deleted?.[publicId] ?? 'unknown'
+    if (outcome !== 'deleted') {
+      console.error('review-talent-edit: Cloudinary cleanup unconfirmed', outcome, publicId)
+      return false
+    }
+    return true
+  } catch (err) {
+    console.error('review-talent-edit: Cloudinary cleanup threw', String(err), publicId)
+    return false
+  }
+}
+
 Deno.serve(async (req: Request) => {
   const corsHeaders = cors(req)
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -151,6 +196,30 @@ Deno.serve(async (req: Request) => {
       return json({ error: 'Could not record the decision. Please try again.' }, 500)
     }
 
+        const applied = row.applied === true
+
+    // A staged feature photo that took its slot displaced the photo that was
+    // there, and that row is now deleted — so nothing can reach its Cloudinary
+    // asset any more. record_talent_edit_review reports those ids because
+    // Postgres cannot call Cloudinary; this is the only place that can act on
+    // them.
+    //
+    // The decision is already recorded and the profile already updated. A
+    // failed cleanup must not undo any of that, but it must not be silent
+    // either — the response says how many were destroyed, and each failure is
+    // logged with its public_id so it can be removed by hand.
+    const superseded: string[] = Array.isArray(row.superseded_public_ids)
+      ? row.superseded_public_ids
+      : []
+    let destroyed = 0
+    for (const publicId of superseded) {
+      if (await destroyCloudinaryAsset(publicId)) destroyed++
+    }
+    if (destroyed !== superseded.length) {
+      console.error('review-talent-edit: some superseded assets were not destroyed',
+        { expected: superseded.length, destroyed })
+    }
+
     return json({
       success:            true,
       decision,
@@ -159,7 +228,9 @@ Deno.serve(async (req: Request) => {
       // true only on the signature that took it over the line. On that call
       // the edit has already been applied to the live profile and deleted, so
       // the panel should refresh rather than keep showing it.
-      applied:            row.applied === true,
+      applied,
+      superseded_assets:  superseded.length,
+      superseded_cleaned: destroyed,
     })
 
   } catch (err) {
