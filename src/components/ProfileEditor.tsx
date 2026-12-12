@@ -17,6 +17,10 @@ import TownAutocomplete from './TownAutocomplete';
 import GenrePicker from './GenrePicker';
 import TalentRates, { type TalentRatesHandle } from './TalentRates';
 import { cldImage } from '../utils/cloudinary';
+import {
+  applyProposed, diffReviewColumns, pendingControls, pendingPhotoUrl,
+  LOCKED_FIELDS, type ProposedColumns, type ReviewFormValues,
+} from '../utils/talentEdit';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Field mapping notes (verified against information_schema)
@@ -42,6 +46,14 @@ import { cldImage } from '../utils/cloudinary';
 
 const FEATURE_SLOTS = [0, 1, 2];
 const FEATURE_MEDIA_TYPE = 'profile_photo';
+
+// A feature photo awaiting review lives at 100 + slot, so the live photo keeps
+// its slot and stays public until two reviewers approve.
+//
+// DUPLICATED IN process-upload, which applies the offset, and in
+// record_talent_edit_review (Audience-Interface migration 20261212053000),
+// which removes it on approval. No shared module between any of the three.
+const STAGING_OFFSET = 100;
 
 // The latest date of birth that is still 18 or over today, as YYYY-MM-DD.
 // Built from local date parts rather than toISOString(), which would shift the
@@ -87,6 +99,19 @@ function InfoTooltip({ content }: { content: string }) {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+// The one line a talent sees under a field they have changed. It deliberately
+// says "public profile": the point is that clients still see the old version,
+// not that the edit is in limbo somewhere.
+function PendingNote({ show }: { show: boolean }) {
+  if (!show) return null;
+  return (
+    <p className="text-xs text-amber-700 flex items-start gap-1 mt-1">
+      <span aria-hidden>⏳</span>
+      <span>Awaiting review — your public profile still shows the previous version.</span>
+    </p>
   );
 }
 
@@ -163,6 +188,20 @@ export default function ProfileEditor() {
   const [uploadingTarget, setUploadingTarget] = useState<string | null>(null);
   const agreementRef = useRef<HTMLDivElement>(null);
 
+
+  // The talent's one pending edit, if any. `proposed` carries the submitted
+  // field values; null means nothing is awaiting review.
+  const [pendingEdit, setPendingEdit] = useState<{
+    proposed: ProposedColumns;
+    status:   string;
+  } | null>(null);
+  // What profiles_talent holds right now, for diffing on save.
+  const [liveValues, setLiveValues] = useState<ReviewFormValues | null>(null);
+  // Feature photos awaiting review, keyed by the slot they will take (0-2),
+  // not by the staging sort_order they are stored at.
+  const [stagedFeatures, setStagedFeatures] = useState<FeaturePhoto[]>([]);
+  const [withdrawing, setWithdrawing] = useState(false);
+
   const { register, handleSubmit, reset, setValue, setError, watch, formState: { errors } } =
     useForm<ProfileFormValues>({
       resolver: zodResolver(profileSchema),
@@ -214,7 +253,7 @@ export default function ProfileEditor() {
             .eq('talent_id', p.id)
             .maybeSingle();
 
-          const [kycRes, mediaRes] = await Promise.all([
+          const [kycRes, mediaRes, editRes] = await Promise.all([
             supabase.from('talent_identity').select('*').eq('talent_id', p.id).maybeSingle(),
             supabase
               .from('talent_media')
@@ -222,22 +261,50 @@ export default function ProfileEditor() {
               .eq('talent_id', p.id)
               .eq('media_type', FEATURE_MEDIA_TYPE)
               .order('sort_order'),
+            supabase
+              .from('talent_profile_edits')
+              .select('proposed, status')
+              .eq('talent_id', p.id)
+              .maybeSingle(),
           ]);
 
+          // A feature photo awaiting review is stored at 100 + slot, so the
+          // live one keeps its place (migration 20261212053000). Split them:
+          // the live ones fill the three slots, the staged ones overlay them
+          // with a note.
+          const media = mediaRes.data ?? [];
           setFeatures(
-            (mediaRes.data ?? []).map((m: any) => ({
-              sort_order: m.sort_order,
-              public_id:  m.cloudinary_public_id,
-              secure_url: m.cloudinary_secure_url,
-            })),
+            media
+              .filter((m: any) => m.sort_order < STAGING_OFFSET)
+              .map((m: any) => ({
+                sort_order: m.sort_order,
+                public_id:  m.cloudinary_public_id,
+                secure_url: m.cloudinary_secure_url,
+              })),
+          );
+          setStagedFeatures(
+            media
+              .filter((m: any) => m.sort_order >= STAGING_OFFSET)
+              .map((m: any) => ({
+                sort_order: m.sort_order - STAGING_OFFSET,
+                public_id:  m.cloudinary_public_id,
+                secure_url: m.cloudinary_secure_url,
+              })),
           );
 
-          reset({
+          const edit = editRes.data
+            ? {
+                proposed: (editRes.data.proposed ?? {}) as ProposedColumns,
+                status:   editRes.data.status as string,
+              }
+            : null;
+          setPendingEdit(edit);
+
+          // What profiles_talent actually holds. Kept so a save can work out
+          // which review-tier fields changed instead of submitting all
+          // seventeen every time.
+          const live: ReviewFormValues = {
             stage_name:        p.stage_name ?? '',
-            full_name:         p.full_name ?? '',
-            date_of_birth:     p.date_of_birth ?? '',
-            email:             contactRes.data?.email ?? '',
-            mobile:            contactRes.data?.mobile ?? '',
             trailer_link:      p.url_trailer_video ?? '',
             live_link:         p.url_live_performance_video ?? '',
             primary_location:  p.primary_location ?? '',
@@ -256,9 +323,34 @@ export default function ProfileEditor() {
               p.secondary_genre_id ?? '',
               p.tertiary_genre_id ?? '',
             ],
-            national_id_number: '',
             short_bio: p.short_bio ?? '',
-            bio: p.bio ?? '',
+            bio:       p.bio ?? '',
+          };
+          setLiveValues(live);
+
+          // A field the talent already submitted shows what THEY sent, not
+          // what is still public. The live value under an "awaiting review"
+          // note would read as though the edit had been lost.
+          const shown = applyProposed(live, edit?.proposed ?? null);
+
+          reset({
+            stage_name:          shown.stage_name,
+            full_name:           p.full_name ?? '',
+            date_of_birth:       p.date_of_birth ?? '',
+            email:               contactRes.data?.email ?? '',
+            mobile:              contactRes.data?.mobile ?? '',
+            trailer_link:        shown.trailer_link,
+            live_link:           shown.live_link,
+            primary_location:    shown.primary_location,
+            base_town_id:        shown.base_town_id,
+            secondary_locations: shown.secondary_locations,
+            languages:           shown.languages,
+            performance_type:    shown.performance_type as ProfileFormValues['performance_type'],
+            ensemble_type:       shown.ensemble_type,
+            genre_ids:           shown.genre_ids as [string, string, string],
+            national_id_number:  '',
+            short_bio:           shown.short_bio,
+            bio:                 shown.bio,
           });
 
           if (kycRes.data) setKycData(kycRes.data);
@@ -291,54 +383,95 @@ export default function ProfileEditor() {
     setHasReadToBottom(false);
   };
 
-  const handleAgreement = async () => {
+    const handleAgreement = async () => {
     if (!user || !pendingValues) return;
     setSaving(true);
     setShowAgreement(false);
 
     try {
       const v = pendingValues;
+      const isApproved = approvalStatus === 'approved';
+      let sentForReview = false;
 
-      // Explicit column mapping. Never spread form values into an upsert —
-      // PostgREST rejects the whole statement if any key is not a column.
-      const row: Database['public']['Tables']['profiles_talent']['Insert'] = {
-        user_id:                   user.id,
-        stage_name:                v.stage_name,
-        full_name:                 v.full_name,
-        date_of_birth:             v.date_of_birth,
-        url_trailer_video:         v.trailer_link || null,
-        url_live_performance_video: v.live_link || null,
-        primary_location:          v.primary_location,
-        base_town_id:              v.base_town_id,
-        optional_location_1:       v.secondary_locations[0] || null,
-        optional_location_2:       v.secondary_locations[1] || null,
-        optional_location_3:       v.secondary_locations[2] || null,
-        optional_location_4:       v.secondary_locations[3] || null,
-        languages:                 v.languages,
-        type_of_performer:         v.performance_type,
-        type_of_ensemble:          v.ensemble_type,
-        primary_genre_id:          v.genre_ids[0],
-        secondary_genre_id:        v.genre_ids[1] || null,
-        tertiary_genre_id:         v.genre_ids[2] || null,
-        short_bio:                 v.short_bio,
-        bio:                       v.bio,
-        updated_at:                new Date().toISOString(),
-      };
-      if (talentId) row.id = talentId;
+      if (isApproved) {
+        // ── Approved: review-tier changes go to review, not to the live row.
+        // Every profiles_talent column this form writes is either `review` or
+        // `locked` (D-060), so there is nothing left to write directly — the
+        // upsert below is skipped entirely rather than trimmed. Attempting it
+        // would hit zx_guard_talent_review_tier and surface a bare 42501.
+        if (!talentId || !liveValues) throw new Error('Your profile is still loading. Try again in a moment.');
 
-      const { data: saved, error: profileError } = await supabase
-        .from('profiles_talent')
-        .upsert(row, { onConflict: 'user_id' })
-        .select('id')
-        .single();
-      if (profileError) throw profileError;
-      if (saved?.id) setTalentId(saved.id);
+        // A submitted edit is frozen (2026-12-10) and there is one slot per
+        // talent. The form is read-only while one exists, so reaching here
+        // means the page is stale.
+        if (pendingEdit) {
+          throw new Error('You already have a change awaiting review. Withdraw it first, then edit.');
+        }
+
+        const proposed = diffReviewColumns(liveValues, v);
+
+        if (Object.keys(proposed).length > 0) {
+          const { error: editError } = await supabase
+            .from('talent_profile_edits')
+            .insert({ talent_id: talentId, proposed });
+
+          if (editError) {
+            throw new Error(
+              editError.code === '23505'
+                ? 'You already have a change awaiting review.'
+                : 'Could not submit your changes for review. Please try again.',
+            );
+          }
+          setPendingEdit({ proposed, status: 'pending' });
+          sentForReview = true;
+        }
+      } else {
+        // ── Not yet approved: nothing of this profile is public, and the
+        // initial 2-of-3 review looks at the whole thing. Write through.
+        //
+        // Explicit column mapping. Never spread form values into an upsert —
+        // PostgREST rejects the whole statement if any key is not a column.
+        const row: Database['public']['Tables']['profiles_talent']['Insert'] = {
+          user_id:                   user.id,
+          stage_name:                v.stage_name,
+          full_name:                 v.full_name,
+          date_of_birth:             v.date_of_birth,
+          url_trailer_video:         v.trailer_link || null,
+          url_live_performance_video: v.live_link || null,
+          primary_location:          v.primary_location,
+          base_town_id:              v.base_town_id,
+          optional_location_1:       v.secondary_locations[0] || null,
+          optional_location_2:       v.secondary_locations[1] || null,
+          optional_location_3:       v.secondary_locations[2] || null,
+          optional_location_4:       v.secondary_locations[3] || null,
+          languages:                 v.languages,
+          type_of_performer:         v.performance_type,
+          type_of_ensemble:          v.ensemble_type,
+          primary_genre_id:          v.genre_ids[0],
+          secondary_genre_id:        v.genre_ids[1] || null,
+          tertiary_genre_id:         v.genre_ids[2] || null,
+          short_bio:                 v.short_bio,
+          bio:                       v.bio,
+          updated_at:                new Date().toISOString(),
+        };
+        if (talentId) row.id = talentId;
+
+        const { data: saved, error: profileError } = await supabase
+          .from('profiles_talent')
+          .upsert(row, { onConflict: 'user_id' })
+          .select('id')
+          .single();
+        if (profileError) throw profileError;
+        if (saved?.id) setTalentId(saved.id);
+      }
 
       // Contact details live on talent_contact, not profiles_talent — that row
-      // carries a public SELECT policy. Separate statement, so a failure here
-      // leaves the profile saved and the contact unsaved; the error is surfaced
-      // rather than swallowed.
-      const contactId = saved?.id ?? talentId;
+      // carries a public SELECT policy. D-060 puts email and mobile in
+      // `secure`, not `review`, so they save the same way whatever the
+      // profile's state. Separate statement, so a failure here leaves the
+      // profile saved and the contact unsaved; the error is surfaced rather
+      // than swallowed.
+      const contactId = talentId;
       if (contactId) {
         const { error: contactError } = await supabase
           .from('talent_contact')
@@ -351,7 +484,12 @@ export default function ProfileEditor() {
 
       // NIC is hashed server-side by submit-nic — the raw number is never
       // written to the database or logged. Blank means "no change".
-      if (v.national_id_number) {
+      //
+      // Skipped once approved: D-060 locks every talent_identity field,
+      // because replacing a NIC after approval invalidates the verification
+      // as surely as changing the number. A genuine change goes through
+      // En4tainment out of band.
+      if (!isApproved && v.national_id_number) {
         const { data: nicData, error: nicError } = await supabase.functions.invoke(
           'submit-nic',
           { body: { nic_number: v.national_id_number } },
@@ -370,14 +508,18 @@ export default function ProfileEditor() {
       }
 
       // Rates are a separate table with its own RLS and its own cooldown, so
-      // they save after the profile has persisted. A rejected rate change
-      // reports itself without discarding everything else that just saved.
+      // they save after everything else. D-060 puts them in `free`, so they
+      // are never held up by a pending review. A rejected rate change reports
+      // itself without discarding what else just saved.
       const rateError = await ratesRef.current?.save();
-      if (rateError) {
-        alert(`Profile saved, but some rates were not: ${rateError}`);
-      } else {
-        alert('Profile saved successfully!');
-      }
+
+      const outcome = !isApproved
+        ? 'Profile saved successfully!'
+        : sentForReview
+          ? 'Your changes have been sent for review. Your public profile keeps showing the previous version until two reviewers approve them.'
+          : 'Saved. Nothing needed review.';
+
+      alert(rateError ? `${outcome}\n\nSome rates were not saved: ${rateError}` : outcome);
       setIsEditing(false);
     } catch (error: any) {
       alert(error.message ?? 'Could not save profile');
@@ -387,7 +529,7 @@ export default function ProfileEditor() {
     }
   };
 
-    // Nothing in the app could previously set pending_approval, so the four
+  // Nothing in the app could previously set pending_approval, so the four
   // database gates — completeness, talent DOB, client DOB, and at least one
   // category rate — guarded a transition nothing could trigger.
   //
@@ -423,6 +565,45 @@ export default function ProfileEditor() {
       setSubmitError(e?.message ?? 'Could not submit your profile for approval.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Takes back the whole pending edit: the field changes, any staged photos,
+  // and their Cloudinary assets. One button, not one per field — the edit
+  // covers everything at once.
+  //
+  // This goes through withdraw-talent-edit rather than deleting the row
+  // directly. The talent holds the DELETE policy and could do it from here,
+  // but a pending avatar or cover has no row at all — its public_id lives
+  // only inside proposed — so deleting the edit from the browser would strand
+  // that Cloudinary asset permanently.
+  const handleWithdraw = async () => {
+    if (!window.confirm(
+      'Withdraw this change? Your submitted edits and any new photos will be discarded. Your public profile is unaffected.',
+    )) return;
+
+    setWithdrawing(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('withdraw-talent-edit', {
+        body: {},
+      });
+      if (error) {
+        let message = error.message;
+        try {
+          const body = await (error as any).context?.json?.();
+          if (body?.error) message = body.error;
+        } catch { /* not JSON; keep the generic message */ }
+        throw new Error(message);
+      }
+      if (data?.error) throw new Error(data.error);
+
+      // Reload rather than patching state by hand: the withdraw may have
+      // removed staged photos, field changes, or both, and the live values
+      // are what the form should show again.
+      window.location.reload();
+    } catch (e: any) {
+      alert(e?.message ?? 'Could not withdraw the change.');
+      setWithdrawing(false);
     }
   };
 
@@ -467,7 +648,7 @@ export default function ProfileEditor() {
     }
     if (data?.error) throw new Error(data.error);
 
-    return data as { pending_review?: boolean } | null;
+    return data as { pending_review?: boolean; staged?: boolean; slot?: number } | null;
   };
   
   const handleFileUpload = async (
@@ -511,41 +692,83 @@ export default function ProfileEditor() {
       if (!talentId) throw new Error('Please save your profile before uploading images.');
 
       // ── Public: Cloudinary ───────────────────────────────────────────────
-      if (uploadTarget === 'avatar') {
+            if (uploadTarget === 'avatar') {
         const r = await uploadToCloudinary(file, 'en410_avatars');
-        await persistUpload('talent_avatar', r.public_id, r.secure_url, r.bytes);
+        const res = await persistUpload('talent_avatar', r.public_id, r.secure_url, r.bytes);
         setAvatarUrl(r.secure_url);
+        // On an approved profile this went to review, not to the live row.
+        // process-upload refuses the upload outright when an edit already
+        // exists, so pending_review here means the edit is exactly this.
+        if (res?.pending_review) {
+          setPendingEdit({
+            status: 'pending',
+            proposed: {
+              profile_photo_url:       r.secure_url,
+              profile_photo_public_id: r.public_id,
+            },
+          });
+        }
 
       } else if (uploadTarget === 'cover') {
         const r = await uploadToCloudinary(file, 'en410_artist_profile');
-        await persistUpload('talent_cover', r.public_id, r.secure_url, r.bytes);
+        const res = await persistUpload('talent_cover', r.public_id, r.secure_url, r.bytes);
         setCoverUrl(r.secure_url);
+        if (res?.pending_review) {
+          setPendingEdit({
+            status: 'pending',
+            proposed: {
+              cover_photo_url:       r.secure_url,
+              cover_photo_public_id: r.public_id,
+            },
+          });
+        }
 
       } else if (uploadTarget === 'feature') {
         if (featureIndex === undefined) throw new Error('featureIndex required');
 
-        const existing = features.find((f) => f.sort_order === featureIndex);
-        if (existing) {
-          const { data: delData, error: delError } = await supabase.functions.invoke(
-            'cloudinary-delete',
-            { body: { asset_type: 'talent_portfolio', public_id: existing.public_id } },
-          );
-          if (delError || delData?.error) {
-            throw new Error(delData?.error ?? delError?.message ?? 'Could not replace the existing photo');
+        const approved = approvalStatus === 'approved';
+
+        // Delete the existing photo first ONLY when the profile is not live.
+        // On an approved profile that photo is public, and removing it to
+        // make room would blank the slot until the replacement is approved —
+        // the going-dark outcome this whole feature exists to prevent. The
+        // replacement goes to a staging slot instead and the old one stays
+        // put until two reviewers approve (migration 20261212053000).
+        if (!approved) {
+          const existing = features.find((f) => f.sort_order === featureIndex);
+          if (existing) {
+            const { data: delData, error: delError } = await supabase.functions.invoke(
+              'cloudinary-delete',
+              { body: { asset_type: 'talent_portfolio', public_id: existing.public_id } },
+            );
+            if (delError || delData?.error) {
+              throw new Error(delData?.error ?? delError?.message ?? 'Could not replace the existing photo');
+            }
+            setFeatures((prev) => prev.filter((f) => f.sort_order !== featureIndex));
           }
-          setFeatures((prev) => prev.filter((f) => f.sort_order !== featureIndex));
         }
 
         const r = await uploadToCloudinary(file, 'en410_artist_portfolio');
-        await persistUpload('talent_portfolio', r.public_id, r.secure_url, r.bytes, {
+        const res = await persistUpload('talent_portfolio', r.public_id, r.secure_url, r.bytes, {
           media_type: FEATURE_MEDIA_TYPE,
           sort_order: featureIndex,
         });
 
-        setFeatures((prev) => [
-          ...prev.filter((f) => f.sort_order !== featureIndex),
-          { sort_order: featureIndex, public_id: r.public_id, secure_url: r.secure_url },
-        ]);
+        if (res?.staged) {
+          // Awaiting review. The live photo in this slot is untouched.
+          setStagedFeatures((prev) => [
+            ...prev.filter((f) => f.sort_order !== featureIndex),
+            { sort_order: featureIndex, public_id: r.public_id, secure_url: r.secure_url },
+          ]);
+          // process-upload creates the edit slot when there was none. Keep
+          // any field changes already sitting in it.
+          setPendingEdit((prev) => prev ?? { status: 'pending', proposed: {} });
+        } else {
+          setFeatures((prev) => [
+            ...prev.filter((f) => f.sort_order !== featureIndex),
+            { sort_order: featureIndex, public_id: r.public_id, secure_url: r.secure_url },
+          ]);
+        }
       }
       
       alert('Uploaded successfully!');
@@ -572,6 +795,24 @@ export default function ProfileEditor() {
     );
   }
 
+  // Which controls carry the awaiting-review note, and whether the
+  // review-tier fields are frozen. A submitted edit cannot be changed
+  // (2026-12-10) and there is one slot per talent, so leaving the form
+  // editable would let the talent type a change, save, and collect a bare
+  // 42501 from the guard with nothing explaining it.
+  const pending        = pendingControls(pendingEdit?.proposed ?? null);
+  const reviewLocked   = Boolean(pendingEdit);
+  // Identity fields are `locked` in D-060 once a profile is approved: a
+  // reviewer cannot re-verify them, so they are not editable through the app
+  // at all. A genuine legal-name change goes through En4tainment out of band.
+  const identityLocked = approvalStatus === 'approved';
+  // A pending photo is shown in its tile, with the note under it. The live
+  // one is what the public still sees.
+  const pendingAvatar  = pendingPhotoUrl(pendingEdit?.proposed ?? null, 'avatar');
+  const pendingCover   = pendingPhotoUrl(pendingEdit?.proposed ?? null, 'cover');
+  const avatarShown    = pendingAvatar ?? avatarUrl;
+  const coverShown     = pendingCover ?? coverUrl;
+
   if (approvalStatus === 'approved' && !isEditing) {
     return (
       <Page width="narrow">
@@ -579,12 +820,36 @@ export default function ProfileEditor() {
         <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto" />
         <h1 className="text-3xl font-bold">Your profile is live</h1>
         <p className="text-gray-500">Your talent profile has been approved and is published on the public site.</p>
+
+        {pendingEdit && (
+          <div className="text-left bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
+            <p className="text-sm text-amber-900">
+              {pendingEdit.status === 'rejected'
+                ? 'A change you submitted was not approved. Clear it to make a new one.'
+                : 'You have a change awaiting review. Your public profile keeps showing the approved version until two reviewers approve it.'}
+            </p>
+            {pendingEdit.status === 'rejected' && (
+              <p className="text-sm text-amber-900">
+                Open your profile to see what the reviewers said.
+              </p>
+            )}
+            <button
+              onClick={handleWithdraw}
+              disabled={withdrawing}
+              className="inline-flex items-center gap-2 px-4 py-2 border border-amber-300 text-amber-900 rounded-full hover:bg-amber-100 transition-colors disabled:opacity-50"
+            >
+              {withdrawing ? <Loader2 className="animate-spin w-4 h-4" /> : <X className="w-4 h-4" />}
+              {withdrawing ? 'Withdrawing...' : 'Withdraw this change'}
+            </button>
+          </div>
+        )}
+
         <button
           onClick={() => setIsEditing(true)}
           className="inline-flex items-center gap-2 px-6 py-3 bg-emerald-600 text-white rounded-full hover:bg-emerald-700 transition-colors"
         >
           <Edit3 className="w-4 h-4" />
-          Edit Details
+          {pendingEdit ? 'View Details' : 'Edit Details'}
         </button>
       </div>
       </Page>
@@ -635,40 +900,50 @@ export default function ProfileEditor() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
             <div className="flex flex-col items-center space-y-4">
               <div className="w-32 h-32 rounded-full bg-gray-100 border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden relative group">
-                {avatarUrl
-                  ? <img src={cldImage(avatarUrl, 'card')} className="w-full h-full object-cover" alt="Profile" decoding="async" />
+                {avatarShown
+                  ? <img src={cldImage(avatarShown, 'card')} className="w-full h-full object-cover" alt="Profile" decoding="async" />
                   : <Camera className="text-gray-400" />}
-                <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
-                  <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
-                         onChange={(e) => handleFileUpload(e, 'avatar')} />
-                  {uploadingTarget === 'avatar'
-                    ? <Loader2 className="text-white w-6 h-6 animate-spin" />
-                    : <Upload className="text-white w-6 h-6" />}
-                </label>
+                {/* No upload control while an edit is pending: process-upload
+                    refuses it, because folding a photo into a submitted edit
+                    would modify it. Better to not offer the action than to
+                    offer it and refuse. */}
+                {!reviewLocked && (
+                  <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
+                    <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
+                           onChange={(e) => handleFileUpload(e, 'avatar')} />
+                    {uploadingTarget === 'avatar'
+                      ? <Loader2 className="text-white w-6 h-6 animate-spin" />
+                      : <Upload className="text-white w-6 h-6" />}
+                  </label>
+                )}
               </div>
               <span className="text-sm font-medium flex items-center">
                 Profile Picture
                 <InfoTooltip content="Upload a clear, high-quality photo of yourself, the band, or logo. This will primarily be used in the app." />
               </span>
+              <PendingNote show={pending.has('avatar')} />
             </div>
 
             <div className="flex flex-col items-center space-y-4">
               <div className="w-full aspect-[16/9] rounded-2xl bg-gray-100 border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden relative group">
-                {coverUrl
-                  ? <img src={cldImage(coverUrl, 'gallery')} className="w-full h-full object-cover" alt="Cover" decoding="async" />
+                {coverShown
+                  ? <img src={cldImage(coverShown, 'gallery')} className="w-full h-full object-cover" alt="Cover" decoding="async" />
                   : <ImageIcon className="text-gray-400" />}
-                <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
-                  <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
-                         onChange={(e) => handleFileUpload(e, 'cover')} />
-                  {uploadingTarget === 'cover'
-                    ? <Loader2 className="text-white w-6 h-6 animate-spin" />
-                    : <Upload className="text-white w-6 h-6" />}
-                </label>
+                {!reviewLocked && (
+                  <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
+                    <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
+                           onChange={(e) => handleFileUpload(e, 'cover')} />
+                    {uploadingTarget === 'cover'
+                      ? <Loader2 className="text-white w-6 h-6 animate-spin" />
+                      : <Upload className="text-white w-6 h-6" />}
+                  </label>
+                )}
               </div>
               <span className="text-sm font-medium flex items-center">
                 Profile Cover Picture
                 <InfoTooltip content="This image appears at the top of your Web profile page. Choose a visually striking photo that showcases your performance style, stage presence, or artistic identity." />
               </span>
+              <PendingNote show={pending.has('cover')} />
             </div>
 
             <div className="md:col-span-2 space-y-4">
@@ -708,12 +983,18 @@ export default function ProfileEditor() {
                         ) : (
                           <Upload className="text-gray-300" />
                         )}
-                        <input
-                          type="file"
-                          className="absolute inset-0 opacity-0 cursor-pointer"
-                          accept="image/jpeg,image/png,image/webp,application/pdf"
-                          onChange={(e) => handleFileUpload(e, side)}
-                        />
+                        {/* D-060: the NIC images are `locked` once approved.
+                            Replacing one invalidates the verification as
+                            surely as changing the number, and an edit review
+                            deliberately does no KYC re-check. */}
+                        {!identityLocked && (
+                          <input
+                            type="file"
+                            className="absolute inset-0 opacity-0 cursor-pointer"
+                            accept="image/jpeg,image/png,image/webp,application/pdf"
+                            onChange={(e) => handleFileUpload(e, side)}
+                          />
+                        )}
                       </div>
                     </div>
                   );
@@ -724,10 +1005,17 @@ export default function ProfileEditor() {
                 <label className="text-sm font-medium">National ID Number</label>
                 <input
                   {...register('national_id_number')}
+                  disabled={identityLocked}
                   placeholder={kycData?.nic_last_four ? 'Enter a new number to replace' : '200012345678 or 901234567V'}
-                  className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none"
+                  className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500"
                 />
-                {kycData?.nic_last_four ? (
+                {identityLocked ? (
+                  <p className="text-xs text-gray-500">
+                    On file: •••••••••{kycData?.nic_last_four}. Your identity details
+                    are fixed once your profile is verified — contact En4tainment if
+                    they need to change.
+                  </p>
+                ) : kycData?.nic_last_four ? (
                   <p className="text-xs text-gray-500">
                     On file: •••••••••{kycData.nic_last_four} — leave blank to keep it unchanged.
                   </p>
@@ -751,20 +1039,36 @@ export default function ProfileEditor() {
               <InfoTooltip content="These images appear on your Web profile page. Choose three visually striking photos that showcase your performance style, stage presence, or artistic identity." />
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              {FEATURE_SLOTS.map((idx) => (
-                <div key={idx} className="h-40 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200 flex items-center justify-center relative overflow-hidden group">
-                  {featureUrl(idx)
-                    ? <img src={cldImage(featureUrl(idx), 'gallery')} className="w-full h-full object-cover" alt={`Feature ${idx + 1}`} decoding="async" />
-                    : <ImageIcon className="text-gray-300 w-8 h-8" />}
-                  <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
-                    <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
-                           onChange={(e) => handleFileUpload(e, 'feature', idx)} />
-                    {uploadingTarget === `feature-${idx}`
-                      ? <Loader2 className="text-white w-6 h-6 animate-spin" />
-                      : <Upload className="text-white w-6 h-6" />}
-                  </label>
-                </div>
-              ))}
+              {FEATURE_SLOTS.map((idx) => {
+                // A replacement waits at a staging slot while the live photo
+                // stays public. The tile shows the replacement, with the note
+                // saying what the public still sees.
+                const stagedPhoto = stagedFeatures.find((f) => f.sort_order === idx);
+                const shownUrl    = stagedPhoto?.secure_url ?? featureUrl(idx);
+                // A rejected edit occupies the one slot and can never be
+                // approved, so process-upload refuses new photos until it is
+                // cleared. One replacement per position at a time.
+                const slotBlocked = pendingEdit?.status === 'rejected' || Boolean(stagedPhoto);
+                return (
+                  <div key={idx} className="space-y-1">
+                    <div className="h-40 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200 flex items-center justify-center relative overflow-hidden group">
+                      {shownUrl
+                        ? <img src={cldImage(shownUrl, 'gallery')} className="w-full h-full object-cover" alt={`Feature ${idx + 1}`} decoding="async" />
+                        : <ImageIcon className="text-gray-300 w-8 h-8" />}
+                      {!slotBlocked && (
+                        <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
+                          <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
+                                 onChange={(e) => handleFileUpload(e, 'feature', idx)} />
+                          {uploadingTarget === `feature-${idx}`
+                            ? <Loader2 className="text-white w-6 h-6 animate-spin" />
+                            : <Upload className="text-white w-6 h-6" />}
+                        </label>
+                      )}
+                    </div>
+                    <PendingNote show={Boolean(stagedPhoto)} />
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -776,12 +1080,20 @@ export default function ProfileEditor() {
               Stage Name
               <InfoTooltip content="The name displayed publicly on your Web profile. It can be your real name or your artist alias." />
             </label>
-            <input {...register('stage_name')} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none" placeholder="e.g. The Jazz Cat" />
+            <input {...register('stage_name')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="e.g. The Jazz Cat" />
+            <PendingNote show={pending.has('stage_name')} />
             {errors.stage_name && <p className="text-red-500 text-xs">{errors.stage_name.message}</p>}
           </div>
           <div className="space-y-2">
             <label className="text-sm font-medium">Full Name (Account Handler)</label>
-            <input {...register('full_name')} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none" />
+            {/* D-060 `locked`: a reviewer cannot re-verify a legal name, so it
+                is not editable through the app once the profile is approved. */}
+            <input {...register('full_name')} disabled={identityLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" />
+            {identityLocked && (
+              <p className="text-xs text-gray-500">
+                Fixed once your profile is verified. Contact En4tainment if it needs to change.
+              </p>
+            )}
             {errors.full_name && <p className="text-red-500 text-xs">{errors.full_name.message}</p>}
           </div>
           <div className="space-y-2">
@@ -800,16 +1112,22 @@ export default function ProfileEditor() {
               type="date"
               max={eighteenYearsAgo()}
               {...register('date_of_birth')}
-              className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none"
+              disabled={identityLocked}
+              className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500"
             />
-            <p className="text-xs text-gray-500">You must be 18 or over to be listed.</p>
+            <p className="text-xs text-gray-500">
+              {identityLocked
+                ? 'Fixed once your profile is verified. Contact En4tainment if it needs to change.'
+                : 'You must be 18 or over to be listed.'}
+            </p>
             {errors.date_of_birth && <p className="text-red-500 text-xs">{errors.date_of_birth.message}</p>}
           </div>
         </section>
 
         {/* Rates are per event category (D-038) and live in talent_rates, not
             profiles_talent. They save as their own step, so a 30-day cooldown on
-            one category cannot block an unrelated profile edit. */}
+            one category cannot block an unrelated profile edit. D-060 puts them
+            in `free`, so they stay editable even while an edit is in review. */}
         <section className="space-y-4">
           <h2 className="text-xl font-semibold border-b pb-2">Your Rates</h2>
           <TalentRates ref={ratesRef} talentId={talentId} />
@@ -824,7 +1142,8 @@ export default function ProfileEditor() {
                 Trailer Video Link
                 <InfoTooltip content="A short video that represents your act. Think of it as your highlight reel." />
               </label>
-              <input {...register('trailer_link')} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none" placeholder="https://..." />
+              <input {...register('trailer_link')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="https://..." />
+              <PendingNote show={pending.has('trailer_link')} />
               {errors.trailer_link && <p className="text-red-500 text-xs">{errors.trailer_link.message}</p>}
             </div>
             <div className="space-y-2">
@@ -832,7 +1151,8 @@ export default function ProfileEditor() {
                 Live Performance Link
                 <InfoTooltip content="A recording or stream of a live performance, so clients can gauge your stage presence." />
               </label>
-              <input {...register('live_link')} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none" placeholder="https://..." />
+              <input {...register('live_link')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="https://..." />
+              <PendingNote show={pending.has('live_link')} />
               {errors.live_link && <p className="text-red-500 text-xs">{errors.live_link.message}</p>}
             </div>
           </div>
@@ -845,7 +1165,10 @@ export default function ProfileEditor() {
             <InfoTooltip content="The areas you're willing to travel to for bookings." />
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-2">
+            {/* fieldset rather than a disabled prop: TownAutocomplete renders
+                its own input, and a disabled fieldset disables every control
+                inside it without that component needing to know. */}
+            <fieldset disabled={reviewLocked} className="space-y-2 border-0 p-0 m-0 min-w-0">
               <label className="text-sm font-medium">Primary Location</label>
               <TownAutocomplete
                 value={watch('primary_location') ?? ''}
@@ -856,17 +1179,19 @@ export default function ProfileEditor() {
                   setValue('base_town_id', pick ? pick.id : null, { shouldDirty: true, shouldValidate: !!pick });
                 }}
               />
+              <PendingNote show={pending.has('primary_location')} />
               {errors.base_town_id
                 ? <p className="text-red-500 text-xs">{errors.base_town_id.message}</p>
                 : errors.primary_location && <p className="text-red-500 text-xs">{errors.primary_location.message}</p>}
-            </div>
+            </fieldset>
             <div className="space-y-2">
               <label className="text-sm font-medium">Other Locations Willing to Travel</label>
               <div className="grid grid-cols-2 gap-2">
                 {[0, 1, 2, 3].map((i) => (
-                  <input key={i} {...register(`secondary_locations.${i}` as const)} className="w-full p-2 rounded-lg border text-sm" placeholder={`Location ${i + 1}`} />
+                  <input key={i} {...register(`secondary_locations.${i}` as const)} disabled={reviewLocked} className="w-full p-2 rounded-lg border text-sm disabled:bg-gray-50 disabled:text-gray-500" placeholder={`Location ${i + 1}`} />
                 ))}
               </div>
+              <PendingNote show={pending.has('secondary_locations')} />
             </div>
           </div>
         </section>
