@@ -402,28 +402,28 @@ export default function ProfileEditor() {
         if (!talentId || !liveValues) throw new Error('Your profile is still loading. Try again in a moment.');
 
         // A submitted edit is frozen (2026-12-10) and there is one slot per
-        // talent. The form is read-only while one exists, so reaching here
-        // means the page is stale.
-        if (pendingEdit) {
-          throw new Error('You already have a change awaiting review. Withdraw it first, then edit.');
-        }
+        // talent, so the review-tier fields are locked while one exists and
+        // there is nothing to diff. Saving still runs: contact details are
+        // `secure` and rates are `free` in D-060, and neither is held up by a
+        // pending review.
+        if (!pendingEdit) {
+          const proposed = diffReviewColumns(liveValues, v);
 
-        const proposed = diffReviewColumns(liveValues, v);
+          if (Object.keys(proposed).length > 0) {
+            const { error: editError } = await supabase
+              .from('talent_profile_edits')
+              .insert({ talent_id: talentId, proposed });
 
-        if (Object.keys(proposed).length > 0) {
-          const { error: editError } = await supabase
-            .from('talent_profile_edits')
-            .insert({ talent_id: talentId, proposed });
-
-          if (editError) {
-            throw new Error(
-              editError.code === '23505'
-                ? 'You already have a change awaiting review.'
-                : 'Could not submit your changes for review. Please try again.',
-            );
+            if (editError) {
+              throw new Error(
+                editError.code === '23505'
+                  ? 'You already have a change awaiting review.'
+                  : 'Could not submit your changes for review. Please try again.',
+              );
+            }
+            setPendingEdit({ proposed, status: 'pending' });
+            sentForReview = true;
           }
-          setPendingEdit({ proposed, status: 'pending' });
-          sentForReview = true;
         }
       } else {
         // ── Not yet approved: nothing of this profile is public, and the
@@ -886,6 +886,28 @@ export default function ProfileEditor() {
         </button>
       </div>
 
+      {/* Save stays enabled on purpose. The review-tier fields are locked, but
+          contact details are `secure` and rates are `free` in D-060 — neither
+          is held up by a pending review, and both still save from here. */}
+      {pendingEdit && (
+        <div className="mb-8 bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+          <p className="text-sm text-amber-900">
+            {pendingEdit.status === 'rejected'
+              ? 'A change you submitted was not approved. Clear it to make a new one — your public profile was never affected.'
+              : 'You have a change awaiting review. The fields below are locked until two reviewers approve it, and your public profile keeps showing the approved version.'}
+          </p>
+          <button
+            type="button"
+            onClick={handleWithdraw}
+            disabled={withdrawing}
+            className="shrink-0 inline-flex items-center gap-2 px-4 py-2 border border-amber-300 text-amber-900 rounded-full hover:bg-amber-100 transition-colors disabled:opacity-50"
+          >
+            {withdrawing ? <Loader2 className="animate-spin w-4 h-4" /> : <X className="w-4 h-4" />}
+            {withdrawing ? 'Withdrawing...' : 'Withdraw this change'}
+          </button>
+        </div>
+      )}
+
       <form className="space-y-12">
         {/* Media & Identity */}
         <section className="space-y-6">
@@ -1197,7 +1219,7 @@ export default function ProfileEditor() {
         </section>
 
         {/* Performance Details */}
-        <section className="space-y-6">
+                <section className="space-y-6">
           <h2 className="text-xl font-semibold border-b pb-2 flex items-center">
             Performance Details
             <InfoTooltip content="What clients can expect from your performance — genre, style, and ensemble." />
@@ -1205,21 +1227,26 @@ export default function ProfileEditor() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-2">
               <label className="text-sm font-medium">Performance Type</label>
-              <select {...register('performance_type')} className="w-full p-3 rounded-xl border outline-none">
+              <select {...register('performance_type')} disabled={reviewLocked} className="w-full p-3 rounded-xl border outline-none disabled:bg-gray-50 disabled:text-gray-500">
                 <option value="solo">Solo</option>
                 <option value="duo">Duo</option>
                 <option value="3-piece">3 Piece</option>
                 <option value="full band">Full Band</option>
                 <option value="dj">DJ</option>
               </select>
+              <PendingNote show={pending.has('performance_type')} />
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium">Ensemble Type</label>
-              <input {...register('ensemble_type')} className="w-full p-3 rounded-xl border outline-none" placeholder="e.g. Guitar x Vocals" />
+              <input {...register('ensemble_type')} disabled={reviewLocked} className="w-full p-3 rounded-xl border outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="e.g. Guitar x Vocals" />
+              <PendingNote show={pending.has('ensemble_type')} />
               {errors.ensemble_type && <p className="text-red-500 text-xs">{errors.ensemble_type.message}</p>}
             </div>
 
-                        <div className="space-y-2 md:col-span-2">
+            {/* fieldset rather than a disabled prop: GenrePicker renders its
+                own controls, and a disabled fieldset covers them all without
+                that component needing to know anything about review. */}
+            <fieldset disabled={reviewLocked} className="space-y-2 md:col-span-2 border-0 p-0 m-0 min-w-0">
               <label className="text-sm font-medium">Genres (pick up to 3)</label>
               <GenrePicker
                 options={genresList}
@@ -1229,16 +1256,18 @@ export default function ProfileEditor() {
                 }
                 invalid={!!errors.genre_ids}
               />
+              <PendingNote show={pending.has('genre_ids')} />
               {errors.genre_ids && (
                 <p className="text-red-500 text-xs">
                   {errors.genre_ids.message ?? 'A primary genre is required.'}
                 </p>
               )}
-            </div>
+            </fieldset>
 
             <div className="space-y-2 md:col-span-2">
               <label className="text-sm font-medium">Languages</label>
-              <input {...register('languages')} className="w-full p-3 rounded-xl border outline-none" placeholder="e.g. English, Sinhala, Tamil" />
+              <input {...register('languages')} disabled={reviewLocked} className="w-full p-3 rounded-xl border outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="e.g. English, Sinhala, Tamil" />
+              <PendingNote show={pending.has('languages')} />
               {errors.languages && <p className="text-red-500 text-xs">{errors.languages.message}</p>}
             </div>
           </div>
@@ -1247,11 +1276,13 @@ export default function ProfileEditor() {
             <label className="text-sm font-medium">Short Bio</label>
             <textarea
               {...register('short_bio')}
+              disabled={reviewLocked}
               rows={2}
               maxLength={200}
-              className="w-full p-3 rounded-xl border outline-none"
+              className="w-full p-3 rounded-xl border outline-none disabled:bg-gray-50 disabled:text-gray-500"
               placeholder="One or two lines shown on your artist card"
             />
+            <PendingNote show={pending.has('short_bio')} />
             <div className="flex justify-between text-xs">
               <span className="text-red-500">{errors.short_bio?.message ?? ''}</span>
               <span className={cn('text-gray-400', (watch('short_bio')?.length ?? 0) > 180 && 'text-amber-600')}>
@@ -1262,10 +1293,11 @@ export default function ProfileEditor() {
 
           <div className="space-y-2">
             <label className="text-sm font-medium">Bio</label>
-            <textarea {...register('bio')} rows={4} className="w-full p-3 rounded-xl border outline-none" placeholder="Tell us about your musical journey..." />
+            <textarea {...register('bio')} disabled={reviewLocked} rows={4} className="w-full p-3 rounded-xl border outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="Tell us about your musical journey..." />
+            <PendingNote show={pending.has('bio')} />
             {errors.bio && <p className="text-red-500 text-xs">{errors.bio.message}</p>}
           </div>
-                </section>
+        </section>
 
         {/* Nothing in the app could previously set pending_approval, so the four
             database gates guarded a transition nothing could trigger. This is
