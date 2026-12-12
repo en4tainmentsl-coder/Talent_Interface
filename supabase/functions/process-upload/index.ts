@@ -277,36 +277,150 @@ Deno.serve(async (req: Request) => {
       return data?.id ?? null
     }
 
-    // Talent avatar / cover
+    // ── Talent avatar / cover ─────────────────────────────────────────
+    // D-033 point 4. All four of these columns are review-tier in D-060, but
+    // this function writes them under the SERVICE ROLE, and
+    // zx_guard_talent_review_tier returns early when auth.uid() is null —
+    // checked against the deployed trigger source, 2026-12-12. So the guard
+    // does not and cannot cover this path. Without the branch below, an
+    // approved talent's photo change goes live with no review at all.
     if (asset_type === 'talent_avatar' || asset_type === 'talent_cover') {
-      const talentId = await resolveProfile('profiles_talent')
-      if (!talentId) return json({ error: 'No talent profile for this user' }, 400)
+      const { data: talent } = await admin
+        .from('profiles_talent')
+        .select('id, approval_status')
+        .eq('user_id', user.id)
+        .maybeSingle()
+
+      if (!talent?.id) return json({ error: 'No talent profile for this user' }, 400)
 
       const patch = asset_type === 'talent_avatar'
         ? { profile_photo_url: secure_url, profile_photo_public_id: public_id }
         : { cover_photo_url:   secure_url, cover_photo_public_id:   public_id }
 
-      const { error } = await admin
-        .from('profiles_talent')
-        .update({ ...patch, updated_at: new Date().toISOString() })
-        .eq('id', talentId)
+      // Not yet approved: nothing of this profile is public, and the initial
+      // 2-of-3 review looks at the whole profile including its photos. Write
+      // straight through, exactly as before this change.
+      if (talent.approval_status !== 'approved') {
+        const { error } = await admin
+          .from('profiles_talent')
+          .update({ ...patch, updated_at: new Date().toISOString() })
+          .eq('id', talent.id)
 
-      if (error) {
-        console.error('profiles_talent update failed:', error.code)
-        return json({ error: 'Failed to save metadata' }, 500)
+        if (error) {
+          console.error('profiles_talent update failed:', error.code)
+          return json({ error: 'Failed to save metadata' }, 500)
+        }
+        return json({ success: true, asset_type, storage: 'cloudinary', pending_review: false })
       }
-      return json({ success: true, asset_type, storage: 'cloudinary' })
+
+      // Approved: the change goes to review and the live photo stays put.
+      // One slot per talent, and a submitted edit is frozen (2026-12-10), so
+      // a photo change cannot be folded into an edit that already exists —
+      // doing that would modify it. Refuse, and destroy the asset that has
+      // already landed on Cloudinary, or it becomes a billable orphan nobody
+      // can reach: cloudinary-delete proves ownership from a stored row, and
+      // a refused upload has none.
+      const { data: slot } = await admin
+        .from('talent_profile_edits')
+        .select('status')
+        .eq('talent_id', talent.id)
+        .maybeSingle()
+
+      if (slot) {
+        const cleaned = await destroyCloudinaryAsset(public_id)
+        console.error('process-upload: photo change refused, slot taken',
+          { slot_status: slot.status, cloudinary_cleanup: cleaned })
+        return json({
+          error: slot.status === 'rejected'
+            ? 'You have a rejected change waiting. Clear that first, then upload a new photo.'
+            : 'You already have a change awaiting review. It has to be reviewed before you can change this photo.',
+          slot_status: slot.status,
+        }, 409)
+      }
+
+      const { error: editError } = await admin
+        .from('talent_profile_edits')
+        .insert({ talent_id: talent.id, proposed: patch })
+
+      if (editError) {
+        const cleaned = await destroyCloudinaryAsset(public_id)
+        // 23505 on a table keyed by talent_id means another request created
+        // the slot between the read above and this insert.
+        const raced = editError.code === '23505'
+        console.error('talent_profile_edits insert failed:', editError.code,
+          { raced, cloudinary_cleanup: cleaned })
+        return raced
+          ? json({ error: 'You already have a change awaiting review.' }, 409)
+          : json({ error: 'Failed to submit the change for review' }, 500)
+      }
+
+      return json({ success: true, asset_type, storage: 'cloudinary', pending_review: true })
     }
 
-    // Talent portfolio (feature photos + gallery)
+    // ── Talent portfolio (feature photos + gallery) ───────────────────
+    // a_set_talent_media_approval makes the row born pending when the profile
+    // is approved (Task 5). A pending image needs an edit for a reviewer to
+    // act on, or it sits invisible with nothing to approve — so the slot is
+    // created here when there is none, and joined when a pending one exists.
+    // Joining does not modify the edit, so the frozen-edit rule holds.
     if (asset_type === 'talent_portfolio') {
-      const talentId = await resolveProfile('profiles_talent')
-      if (!talentId) return json({ error: 'No talent profile for this user' }, 400)
+      const { data: talent } = await admin
+        .from('profiles_talent')
+        .select('id, approval_status')
+        .eq('user_id', user.id)
+        .maybeSingle()
+
+      if (!talent?.id) return json({ error: 'No talent profile for this user' }, 400)
+
+      const approved = talent.approval_status === 'approved'
+      let slotCreated = false
+
+      if (approved) {
+        const { data: slot } = await admin
+          .from('talent_profile_edits')
+          .select('status')
+          .eq('talent_id', talent.id)
+          .maybeSingle()
+
+        // A rejected edit occupies the slot and can never be approved
+        // (record_talent_edit_review refuses a status other than pending), so
+        // an image joined to it would be stranded. The talent clears it first.
+        if (slot?.status === 'rejected') {
+          const cleaned = await destroyCloudinaryAsset(public_id)
+          console.error('process-upload: portfolio upload refused, rejected edit in slot',
+            { cloudinary_cleanup: cleaned })
+          return json({
+            error: 'You have a rejected change waiting. Clear that first, then add photos.',
+            slot_status: 'rejected',
+          }, 409)
+        }
+
+        // The slot is created BEFORE the image row, deliberately. The other
+        // order risks an invisible image with nothing to approve, which is the
+        // orphan state this task exists to remove. This order risks an empty
+        // pending edit, which the talent can see and withdraw — and which is
+        // undone below anyway.
+        if (!slot) {
+          const { error: editError } = await admin
+            .from('talent_profile_edits')
+            .insert({ talent_id: talent.id, proposed: {} })
+
+          // 23505 means another upload created the slot first. That is the
+          // join case, not a failure.
+          if (editError && editError.code !== '23505') {
+            const cleaned = await destroyCloudinaryAsset(public_id)
+            console.error('talent_profile_edits insert failed:', editError.code,
+              { cloudinary_cleanup: cleaned })
+            return json({ error: 'Failed to submit the change for review' }, 500)
+          }
+          slotCreated = !editError
+        }
+      }
 
       const { error } = await admin
         .from('talent_media')
         .insert({
-          talent_id:             talentId,
+          talent_id:             talent.id,
           cloudinary_public_id:  public_id,
           cloudinary_secure_url: secure_url,
           resource_type:         resolvedResourceType,
@@ -319,12 +433,37 @@ Deno.serve(async (req: Request) => {
         })
 
       if (error) {
-        console.error('talent_media insert failed:', error.code)
+        // Undo a slot this request created, but only if nothing still needs
+        // it: a concurrent upload may have joined it in the meantime, and
+        // deleting it would strand that image.
+        if (slotCreated) {
+          const { count } = await admin
+            .from('talent_media')
+            .select('id', { count: 'exact', head: true })
+            .eq('talent_id', talent.id)
+            .is('approved_at', null)
+
+          if ((count ?? 0) === 0) {
+            const { error: undoError } = await admin
+              .from('talent_profile_edits').delete().eq('talent_id', talent.id)
+            if (undoError) {
+              console.error('process-upload: could not undo the edit slot', undoError.code)
+            }
+          }
+        }
+        const cleaned = await destroyCloudinaryAsset(public_id)
+        console.error('talent_media insert failed:', error.code, { cloudinary_cleanup: cleaned })
         return json({ error: 'Failed to save metadata' }, 500)
       }
-      return json({ success: true, asset_type, storage: 'cloudinary' })
-    }
 
+      return json({
+        success: true,
+        asset_type,
+        storage: 'cloudinary',
+        pending_review: approved,
+      })
+    }
+    
     // Client / venue avatar
     if (asset_type === 'client_avatar' || asset_type === 'venue_avatar') {
       const table = asset_type === 'client_avatar' ? 'profiles_clients' : 'profiles_venues'
