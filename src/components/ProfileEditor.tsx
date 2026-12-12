@@ -434,7 +434,7 @@ export default function ProfileEditor() {
   // Persist public asset metadata. No direct-DB fallback: process-upload is
   // the server-side checkpoint, and a client-side write that fires precisely
   // when that checkpoint rejects an upload is a bypass, not a fallback.
-  const persistUpload = async (
+    const persistUpload = async (
     assetType: string,
     publicId: string,
     secureUrl: string,
@@ -451,9 +451,23 @@ export default function ProfileEditor() {
         ...extra,
       },
     });
-    if (error || data?.error) {
-      throw new Error(data?.error ?? error?.message ?? 'Failed to save upload');
+
+    // invoke() reports a non-2xx as `error`, not as `data`, and error.message
+    // is only ever "Edge Function returned a non-2xx status code". The message
+    // written for the talent is in the unread response body on error.context.
+    // Without this, every refusal — awaiting review, file too large — reads to
+    // them as a crash.
+    if (error) {
+      let message = error.message;
+      try {
+        const body = await (error as any).context?.json?.();
+        if (body?.error) message = body.error;
+      } catch { /* not JSON; keep the generic message */ }
+      throw new Error(message);
     }
+    if (data?.error) throw new Error(data.error);
+
+    return data as { pending_review?: boolean } | null;
   };
   
   const handleFileUpload = async (
