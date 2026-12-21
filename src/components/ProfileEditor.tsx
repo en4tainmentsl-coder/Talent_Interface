@@ -102,6 +102,18 @@ function InfoTooltip({ content }: { content: string }) {
   );
 }
 
+// Marks a field that check_talent_completeness_before_submission requires at
+// submission. Marking only: saving a partial draft stays possible, and that
+// gate remains the single place completeness is decided (see submitForApproval).
+function Req() {
+  return (
+    <span className="text-red-500 ml-0.5">
+      <span aria-hidden>*</span>
+      <span className="sr-only">(required before you can submit for review)</span>
+    </span>
+  );
+}
+
 // The one line a talent sees under a field they have changed. It deliberately
 // says "public profile": the point is that clients still see the old version,
 // not that the edit is in limbo somewhere.
@@ -940,7 +952,7 @@ export default function ProfileEditor() {
                 )}
               </div>
               <span className="text-sm font-medium flex items-center">
-                Profile Picture
+                Profile Picture<Req />
                 <InfoTooltip content="Upload a clear, high-quality photo of yourself, the band, or logo. This will primarily be used in the app." />
               </span>
               <PendingNote show={pending.has('avatar')} />
@@ -962,7 +974,7 @@ export default function ProfileEditor() {
                 )}
               </div>
               <span className="text-sm font-medium flex items-center">
-                Profile Cover Picture
+                Profile Cover Picture<Req />
                 <InfoTooltip content="This image appears at the top of your Web profile page. Choose a visually striking photo that showcases your performance style, stage presence, or artistic identity." />
               </span>
               <PendingNote show={pending.has('cover')} />
@@ -991,7 +1003,7 @@ export default function ProfileEditor() {
                   return (
                     <div key={side} className="space-y-2">
                       <label className="text-sm font-medium flex items-center">
-                        {label}
+                        {label}<Req />
                         <InfoTooltip content="Stored in private encrypted storage, never publicly accessible, and only viewable by verification staff. Maximum size 2MB." />
                       </label>
                       <div className="h-32 bg-gray-50 rounded-xl border border-dashed flex items-center justify-center relative overflow-hidden">
@@ -1024,7 +1036,7 @@ export default function ProfileEditor() {
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm font-medium">National ID Number</label>
+                <label className="text-sm font-medium">National ID Number<Req /></label>
                 <input
                   {...register('national_id_number')}
                   disabled={identityLocked}
@@ -1057,9 +1069,12 @@ export default function ProfileEditor() {
           {/* Feature Pictures */}
           <div className="space-y-4">
             <h3 className="text-sm font-bold flex items-center">
-              Profile Feature Pictures
+              Profile Feature Pictures<Req />
               <InfoTooltip content="These images appear on your Web profile page. Choose three visually striking photos that showcase your performance style, stage presence, or artistic identity." />
             </h3>
+            <p className="text-xs text-gray-500">
+              At least one is required before you can submit. Three fill your public profile page.
+            </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               {FEATURE_SLOTS.map((idx) => {
                 // A replacement waits at a staging slot while the live photo
@@ -1099,7 +1114,7 @@ export default function ProfileEditor() {
         <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-2">
             <label className="text-sm font-medium flex items-center">
-              Stage Name
+              Stage Name<Req />
               <InfoTooltip content="The name displayed publicly on your Web profile. It can be your real name or your artist alias." />
             </label>
             <input {...register('stage_name')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="e.g. The Jazz Cat" />
@@ -1107,7 +1122,7 @@ export default function ProfileEditor() {
             {errors.stage_name && <p className="text-red-500 text-xs">{errors.stage_name.message}</p>}
           </div>
           <div className="space-y-2">
-            <label className="text-sm font-medium">Full Name (Account Handler)</label>
+            <label className="text-sm font-medium">Full Name (Account Handler)<Req /></label>
             {/* D-060 `locked`: a reviewer cannot re-verify a legal name, so it
                 is not editable through the app once the profile is approved. */}
             <input {...register('full_name')} disabled={identityLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" />
@@ -1119,17 +1134,17 @@ export default function ProfileEditor() {
             {errors.full_name && <p className="text-red-500 text-xs">{errors.full_name.message}</p>}
           </div>
           <div className="space-y-2">
-            <label className="text-sm font-medium">Email</label>
+            <label className="text-sm font-medium">Email<Req /></label>
             <input {...register('email')} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none" />
             {errors.email && <p className="text-red-500 text-xs">{errors.email.message}</p>}
           </div>
           <div className="space-y-2">
-            <label className="text-sm font-medium">Mobile Number</label>
+            <label className="text-sm font-medium">Mobile Number<Req /></label>
             <input {...register('mobile')} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none" />
             {errors.mobile && <p className="text-red-500 text-xs">{errors.mobile.message}</p>}
           </div>
           <div className="space-y-2">
-            <label className="text-sm font-medium">Date of Birth</label>
+            <label className="text-sm font-medium">Date of Birth<Req /></label>
             <input
               type="date"
               max={eighteenYearsAgo()}
@@ -1161,7 +1176,7 @@ export default function ProfileEditor() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-2">
               <label className="text-sm font-medium flex items-center">
-                Trailer Video Link
+                Trailer Video Link<Req />
                 <InfoTooltip content="A short video that represents your act. Think of it as your highlight reel." />
               </label>
               <input {...register('trailer_link')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="https://..." />
@@ -1170,7 +1185,7 @@ export default function ProfileEditor() {
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium flex items-center">
-                Live Performance Link
+                Live Performance Link<Req />
                 <InfoTooltip content="A recording or stream of a live performance, so clients can gauge your stage presence." />
               </label>
               <input {...register('live_link')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="https://..." />
@@ -1191,7 +1206,7 @@ export default function ProfileEditor() {
                 its own input, and a disabled fieldset disables every control
                 inside it without that component needing to know. */}
             <fieldset disabled={reviewLocked} className="space-y-2 border-0 p-0 m-0 min-w-0">
-              <label className="text-sm font-medium">Primary Location</label>
+              <label className="text-sm font-medium">Primary Location<Req /></label>
               <TownAutocomplete
                 value={watch('primary_location') ?? ''}
                 townId={watch('base_town_id') ?? null}
@@ -1237,7 +1252,7 @@ export default function ProfileEditor() {
               <PendingNote show={pending.has('performance_type')} />
             </div>
             <div className="space-y-2">
-              <label className="text-sm font-medium">Ensemble Type</label>
+              <label className="text-sm font-medium">Ensemble Type<Req /></label>
               <input {...register('ensemble_type')} disabled={reviewLocked} className="w-full p-3 rounded-xl border outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="e.g. Guitar x Vocals" />
               <PendingNote show={pending.has('ensemble_type')} />
               {errors.ensemble_type && <p className="text-red-500 text-xs">{errors.ensemble_type.message}</p>}
@@ -1265,7 +1280,7 @@ export default function ProfileEditor() {
             </fieldset>
 
             <div className="space-y-2 md:col-span-2">
-              <label className="text-sm font-medium">Languages</label>
+              <label className="text-sm font-medium">Languages<Req /></label>
               <input {...register('languages')} disabled={reviewLocked} className="w-full p-3 rounded-xl border outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="e.g. English, Sinhala, Tamil" />
               <PendingNote show={pending.has('languages')} />
               {errors.languages && <p className="text-red-500 text-xs">{errors.languages.message}</p>}
@@ -1273,7 +1288,7 @@ export default function ProfileEditor() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium">Short Bio</label>
+            <label className="text-sm font-medium">Short Bio<Req /></label>
             <textarea
               {...register('short_bio')}
               disabled={reviewLocked}
@@ -1292,7 +1307,7 @@ export default function ProfileEditor() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium">Bio</label>
+            <label className="text-sm font-medium">Bio<Req /></label>
             <textarea {...register('bio')} disabled={reviewLocked} rows={4} className="w-full p-3 rounded-xl border outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="Tell us about your musical journey..." />
             <PendingNote show={pending.has('bio')} />
             {errors.bio && <p className="text-red-500 text-xs">{errors.bio.message}</p>}
