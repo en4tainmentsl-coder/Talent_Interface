@@ -180,9 +180,21 @@ Deno.serve(async (req: Request) => {
       })
     }
 
-    // R2 next. r2-delete deliberately does NOT touch the database, so each
-    // column is cleared here and only after the object is verified absent —
-    // a key left set is what makes anonymise_talent queue it for retry.
+    // R2 next. r2-delete deliberately does NOT touch the database, so the
+    // columns are cleared here and only for objects verified absent — a key
+    // left set is what makes anonymise_talent queue it for retry.
+    //
+    // The clears are collected and written as ONE update after the loop,
+    // together with kyc_deletion_requested_at, rather than one column at a
+    // time inside it. A lone null fails talent_identity's
+    // complete_when_submitted CHECK for any talent above kyc_status 'pending':
+    // the status is not 'pending', the deletion flag is not set until
+    // anonymise_talent runs, and one field has just gone null, so none of the
+    // CHECK's three arms holds. That silently defeated the retry design for
+    // every verified talent — the keys stayed set, so anonymise_talent queued
+    // deletions for objects already gone, and the only trace was a
+    // console.error. Setting the flag in the same statement satisfies the
+    // CHECK's second arm. Do not split this back out into the loop.
     if (!kycHold && identity) {
       const nicTargets: Array<{ column: string; key: string }> = []
       if (identity.nic_front_public_id) {
@@ -192,17 +204,13 @@ Deno.serve(async (req: Request) => {
         nicTargets.push({ column: 'nic_back_public_id', key: identity.nic_back_public_id })
       }
 
+      const clearedColumns: string[] = []
+
       for (const t of nicTargets) {
         const r = await call('r2-delete', { object_key: t.key })
         const ok = r.ok && r.payload?.verified_absent === true
         if (ok) {
-          const { error: clearError } = await admin
-            .from('talent_identity')
-            .update({ [t.column]: null, updated_at: new Date().toISOString() })
-            .eq('talent_id', talent_id)
-          if (clearError) {
-            console.error('could not clear', t.column, clearError.code)
-          }
+          clearedColumns.push(t.column)
         } else {
           console.error('r2-delete failed:', t.key, r.status, JSON.stringify(r.payload))
         }
@@ -212,6 +220,29 @@ Deno.serve(async (req: Request) => {
           ok,
           detail: ok ? undefined : (r.payload?.error ?? `status ${r.status}`),
         })
+      }
+
+      if (clearedColumns.length > 0) {
+        const now = new Date().toISOString()
+        const patch: Record<string, string | null> = {
+          kyc_deletion_requested_at: now,
+          updated_at: now,
+        }
+        for (const column of clearedColumns) {
+          patch[column] = null
+        }
+        const { error: clearError } = await admin
+          .from('talent_identity')
+          .update(patch)
+          .eq('talent_id', talent_id)
+        if (clearError) {
+          console.error(
+            'could not clear NIC references:',
+            clearedColumns.join(', '),
+            clearError.code,
+            clearError.message,
+          )
+        }
       }
     }
 
