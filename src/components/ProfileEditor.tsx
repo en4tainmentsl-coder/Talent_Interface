@@ -1132,10 +1132,10 @@ export default function ProfileEditor() {
           <div className="space-y-4">
             <h3 className="text-sm font-bold flex items-center">
               Profile Feature Pictures<Req />
-              <InfoTooltip content="These images appear on your Web profile page. Choose three visually striking photos that showcase your performance style, stage presence, or artistic identity." />
+              <InfoTooltip content="These images appear on your Web profile page. One is required, but three give a client more of your work to look at. Choose visually striking photos that showcase your performance style, stage presence, or artistic identity." />
             </h3>
             <p className="text-xs text-gray-500">
-              At least one is required before you can submit. Three fill your public profile page.
+              At least one is required before you can submit. Three give a client more to look at.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               {FEATURE_SLOTS.map((idx) => {
