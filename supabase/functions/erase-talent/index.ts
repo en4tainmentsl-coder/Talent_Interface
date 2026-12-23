@@ -118,12 +118,12 @@ Deno.serve(async (req: Request) => {
 
     const { data: media } = await admin
       .from('talent_media')
-      .select('cloudinary_public_id')
+      .select('cloudinary_public_id, resource_type')
       .eq('talent_id', talent_id)
 
     const { data: identity } = await admin
       .from('talent_identity')
-      .select('nic_front_public_id, nic_back_public_id, kyc_legal_hold')
+      .select('nic_front_public_id, nic_back_public_id, kyc_legal_hold, nic_storage_bucket')
       .eq('talent_id', talent_id)
       .maybeSingle()
 
@@ -269,8 +269,62 @@ Deno.serve(async (req: Request) => {
     const row = Array.isArray(result) ? result[0] : result
     const failed = outcomes.filter((o) => !o.ok)
 
+    // ── Record every object that survived ─────────────────────────────────
+    // Until now a failed delete was counted, logged to the console and
+    // returned in the response, then forgotten. Nothing durable recorded it.
+    //
+    // anonymise_talent queues an object whose database reference is STILL SET.
+    // That catches a failed R2 delete, because the block above clears NIC
+    // columns only for objects verified absent. It does NOT catch a failed
+    // Cloudinary delete: cloudinary-delete clears the reference BEFORE
+    // destroying, and both of its storage-failure exits return
+    // db_reference_cleared: true. By the time anonymise_talent looks there is
+    // no reference left to queue from, so the surviving file is recorded
+    // nowhere at all. That is the gap this closes.
+    //
+    // The overlap with anonymise_talent's own insert is harmless: the partial
+    // unique index pending_object_deletions_outstanding_unique rejects the
+    // duplicate with 23505 and it is ignored. This cannot be an .upsert() —
+    // PostgREST's on_conflict takes column names and cannot express the
+    // index's WHERE deleted_at IS NULL predicate.
     if (failed.length > 0) {
       console.error('ERASURE INCOMPLETE for', talent_id, '-', failed.length, 'object(s) survive')
+
+      const mediaTypeByKey = new Map<string, string>()
+      for (const m of media ?? []) {
+        if (m.cloudinary_public_id) {
+          mediaTypeByKey.set(m.cloudinary_public_id, m.resource_type ?? 'image')
+        }
+      }
+
+      for (const o of failed) {
+        const queueRow: Record<string, unknown> = {
+          store:        o.store,
+          object_key:   o.key,
+          subject_kind: 'talent',
+          subject_id:   talent_id,
+          reason:       `PDPA s.16 erasure - delete failed: ${o.detail ?? 'unknown'}`,
+        }
+        if (o.store === 'r2') {
+          queueRow.bucket = identity?.nic_storage_bucket ?? null
+        } else {
+          queueRow.resource_type = mediaTypeByKey.get(o.key) ?? 'image'
+        }
+
+        const { error: queueError } = await admin
+          .from('pending_object_deletions')
+          .insert(queueRow)
+
+        // 23505 is the unique index doing its job — anonymise_talent already
+        // queued this one. Anything else has to be visible: a queue row that
+        // fails to write is a surviving file with no record anywhere.
+        if (queueError && queueError.code !== '23505') {
+          console.error(
+            'could not queue failed deletion:',
+            o.store, o.key, queueError.code, queueError.message,
+          )
+        }
+      }
     }
 
     return json({
