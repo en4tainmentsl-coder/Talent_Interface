@@ -1058,6 +1058,24 @@ export default function ProfileEditor() {
                 )}
               </div>
 
+              {/* PDPA s.11: this must be readable before the NIC is collected.
+                  It is a notice, not a consent record. If what it describes
+                  changes, change talent-privacy-policy.md in the same PR. */}
+              {!identityLocked && (
+                <div className="p-4 bg-gray-50 rounded-xl border border-gray-100 space-y-2 text-xs text-gray-600">
+                  <p className="font-bold text-gray-900">Why we ask for your NIC</p>
+                  <ul className="list-disc pl-4 space-y-1">
+                    <li>En4tainment uses it only to confirm who you are and to stop duplicate accounts. It never appears on your profile, and clients never see it.</li>
+                    <li>We don&apos;t store your full NIC number. We keep a scrambled version that can&apos;t be read back, plus the last four digits.</li>
+                    <li>Your photos go into private storage. Only our verification team can open them, and each time they do is recorded.</li>
+                    <li>We keep these details while your account is active, then for as long as our legal record-keeping requires.</li>
+                    <li>Our database is hosted in Mumbai, India, and the photos are stored with Cloudflare, so your details are held outside Sri Lanka.</li>
+                    <li>You don&apos;t have to provide it, but we can&apos;t approve your profile without it.</li>
+                  </ul>
+                  <p>To see, correct or delete your details, email privacy@en4tainment.com.</p>
+                </div>
+              )}
+              
               <div className="grid grid-cols-2 gap-4">
                 {(['nic_front', 'nic_back'] as const).map((side) => {
                   const label  = side === 'nic_front' ? 'NIC Front' : 'NIC Back';
