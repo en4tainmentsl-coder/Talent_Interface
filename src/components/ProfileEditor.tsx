@@ -213,6 +213,7 @@ export default function ProfileEditor() {
   // not by the staging sort_order they are stored at.
   const [stagedFeatures, setStagedFeatures] = useState<FeaturePhoto[]>([]);
   const [withdrawing, setWithdrawing] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
 
   const { register, handleSubmit, reset, setValue, setError, watch, formState: { errors } } =
     useForm<ProfileFormValues>({
@@ -345,7 +346,7 @@ export default function ProfileEditor() {
           // note would read as though the edit had been lost.
           const shown = applyProposed(live, edit?.proposed ?? null);
 
-          reset({
+          const formValues: ProfileFormValues = {
             stage_name:          shown.stage_name,
             full_name:           p.full_name ?? '',
             date_of_birth:       p.date_of_birth ?? '',
@@ -363,7 +364,26 @@ export default function ProfileEditor() {
             national_id_number:  '',
             short_bio:           shown.short_bio,
             bio:                 shown.bio,
-          });
+          };
+
+          // An unsaved draft wins over the server values, because it is what
+          // the talent last typed. national_id_number is forced back to ''
+          // whatever a draft claims -- it is never written to one, and this
+          // is the second place that is enforced.
+          let restored = false;
+          try {
+            const raw = localStorage.getItem(`en4:profile-draft:${user.id}`);
+            const draft = raw ? JSON.parse(raw) : null;
+            if (draft?.values) {
+              Object.assign(formValues, draft.values, { national_id_number: '' });
+              restored = true;
+            }
+          } catch {
+            // Corrupt or unreadable draft: fall through to the server values.
+          }
+
+          reset(formValues);
+          setDraftRestored(restored);
 
           if (kycRes.data) setKycData(kycRes.data);
         }
@@ -372,6 +392,33 @@ export default function ProfileEditor() {
     }
     getInitialData();
   }, [reset]);
+
+  // Draft persistence -- Todoist 6j45FmGJ29V6rrj5.
+  //
+  // The profile form is the longest in the product and a talent can
+  // reasonably spend twenty minutes in it. registerType: 'autoUpdate' means a
+  // newly activated worker reloads the page without asking, and a closed tab,
+  // a crash or a phone call do the same thing and always could. This does not
+  // prevent the reload; it makes it survivable.
+  //
+  // national_id_number is DELIBERATELY NOT DRAFTED. An identity number left
+  // in browser storage on a shared or borrowed device undoes the protections
+  // around it everywhere else, so it is retyped instead. Do not add it.
+  useEffect(() => {
+    if (loading || !user) return;
+    const key = `en4:profile-draft:${user.id}`;
+    const sub = watch((values) => {
+      const safe: Record<string, unknown> = { ...values };
+      delete safe.national_id_number;
+      try {
+        localStorage.setItem(key, JSON.stringify({ at: Date.now(), values: safe }));
+      } catch {
+        // Quota, private mode, storage disabled: drafting is a convenience
+        // and must never block the form.
+      }
+    });
+    return () => sub.unsubscribe();
+  }, [loading, user, watch]);
 
   const onSubmit = async (values: ProfileFormValues) => {
     if (!user) return;
@@ -533,6 +580,12 @@ export default function ProfileEditor() {
 
       alert(rateError ? `${outcome}\n\nSome rates were not saved: ${rateError}` : outcome);
       setIsEditing(false);
+      // Saved: the draft has served its purpose and must not outlive it, or
+      // the next visit restores values the talent already committed.
+      if (user) {
+        try { localStorage.removeItem(`en4:profile-draft:${user.id}`); } catch { /* nothing to do */ }
+      }
+      setDraftRestored(false);
     } catch (error: any) {
       alert(error.message ?? 'Could not save profile');
     } finally {
@@ -883,6 +936,15 @@ export default function ProfileEditor() {
   return (
     <Page>
       <div className="p-8 bg-white shadow-xl rounded-3xl">
+      {draftRestored && (
+        <div className="mb-6 flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
+          <Info className="w-4 h-4 mt-0.5 shrink-0" />
+          <span>
+            Unsaved changes from your last visit have been restored. Your NIC number
+            is not kept in a draft, so re-enter it if you were changing it.
+          </span>
+        </div>
+      )}
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-4xl font-bold tracking-tight">Artist Profile</h1>
@@ -996,6 +1058,24 @@ export default function ProfileEditor() {
                 )}
               </div>
 
+              {/* PDPA s.11: this must be readable before the NIC is collected.
+                  It is a notice, not a consent record. If what it describes
+                  changes, change talent-privacy-policy.md in the same PR. */}
+              {!identityLocked && (
+                <div className="p-4 bg-gray-50 rounded-xl border border-gray-100 space-y-2 text-xs text-gray-600">
+                  <p className="font-bold text-gray-900">Why we ask for your NIC</p>
+                  <ul className="list-disc pl-4 space-y-1">
+                    <li>En4tainment uses it only to confirm who you are and to stop duplicate accounts. It never appears on your profile, and clients never see it.</li>
+                    <li>We don&apos;t store your full NIC number. We keep a scrambled version that can&apos;t be read back, plus the last four digits.</li>
+                    <li>Your photos go into private storage. Only our verification team can open them, and each time they do is recorded.</li>
+                    <li>We keep these details while your account is active, then for as long as our legal record-keeping requires.</li>
+                    <li>Our database is hosted in Mumbai, India, and the photos are stored with Cloudflare, so your details are held outside Sri Lanka.</li>
+                    <li>You don&apos;t have to provide it, but we can&apos;t approve your profile without it.</li>
+                  </ul>
+                  <p>To see, correct or delete your details, email privacy@en4tainment.com.</p>
+                </div>
+              )}
+              
               <div className="grid grid-cols-2 gap-4">
                 {(['nic_front', 'nic_back'] as const).map((side) => {
                   const label  = side === 'nic_front' ? 'NIC Front' : 'NIC Back';
@@ -1070,10 +1150,10 @@ export default function ProfileEditor() {
           <div className="space-y-4">
             <h3 className="text-sm font-bold flex items-center">
               Profile Feature Pictures<Req />
-              <InfoTooltip content="These images appear on your Web profile page. Choose three visually striking photos that showcase your performance style, stage presence, or artistic identity." />
+              <InfoTooltip content="These images appear on your Web profile page. One is required, but three give a client more of your work to look at. Choose visually striking photos that showcase your performance style, stage presence, or artistic identity." />
             </h3>
             <p className="text-xs text-gray-500">
-              At least one is required before you can submit. Three fill your public profile page.
+              At least one is required before you can submit. Three give a client more to look at.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               {FEATURE_SLOTS.map((idx) => {
