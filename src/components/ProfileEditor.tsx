@@ -7,14 +7,15 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { Camera, Upload, Save, Loader2, CheckCircle2, X, Info, Image as ImageIcon, Edit3 } from 'lucide-react';
-import { cn, stripInternalNotice } from '../utils';
-import Markdown from 'react-markdown';
-import termsMarkdown from '../../docs/legal/talent-terms.md?raw';
+import { cn } from '../utils';
+import { TALENT_TERMS_VERSION, hasAcceptedTerms, recordTermsAcceptance } from '../consent';
+import TermsDialog from './TermsDialog';
 import { motion, AnimatePresence } from 'motion/react';
 import { uploadToCloudinary } from '../utils/cloudinaryUpload';
 import { uploadToR2 } from '../utils/uploadToR2';
 import TownAutocomplete from './TownAutocomplete';
 import GenrePicker from './GenrePicker';
+import SignupChecklist from './SignupChecklist';
 import TalentRates, { type TalentRatesHandle } from './TalentRates';
 import { cldImage } from '../utils/cloudinary';
 import {
@@ -190,15 +191,18 @@ export default function ProfileEditor() {
   const [genresList, setGenresList]           = useState<GenreRow[]>([]);
   const [user, setUser]                       = useState<any>(null);
   const [showAgreement, setShowAgreement]     = useState(false);
-  const [hasReadToBottom, setHasReadToBottom] = useState(false);
-  const [pendingValues, setPendingValues]     = useState<ProfileFormValues | null>(null);
+  const [agreementError, setAgreementError]   = useState<string | null>(null);
+  // What to carry on with once the terms are accepted.
+  const [pendingSave, setPendingSave] = useState<{
+    values: ProfileFormValues;
+    then:   'save' | 'submit';
+  } | null>(null);
   const [approvalStatus, setApprovalStatus]   = useState<string | null>(null);
   const ratesRef = useRef<TalentRatesHandle>(null);
   const [submitting, setSubmitting]   = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isEditing, setIsEditing]             = useState(false);
   const [uploadingTarget, setUploadingTarget] = useState<string | null>(null);
-  const agreementRef = useRef<HTMLDivElement>(null);
 
 
   // The talent's one pending edit, if any. `proposed` carries the submitted
@@ -214,8 +218,15 @@ export default function ProfileEditor() {
   const [stagedFeatures, setStagedFeatures] = useState<FeaturePhoto[]>([]);
   const [withdrawing, setWithdrawing] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
+  // A failed read must not look like "no profile yet": that would greet an
+  // approved performer with the new-starter checklist.
+  const [loadFailed, setLoadFailed] = useState(false);
+  // The checklist opens by itself only while no profile row exists. That is
+  // server state, so it survives a change of phone, unlike a browser flag.
+  const [checklistDone, setChecklistDone] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(false);
 
-  const { register, handleSubmit, reset, setValue, setError, watch, formState: { errors } } =
+  const { register, handleSubmit, reset, setValue, watch, formState: { errors } } =
     useForm<ProfileFormValues>({
       resolver: zodResolver(profileSchema),
       defaultValues: {
@@ -248,11 +259,32 @@ export default function ProfileEditor() {
       if (genresData) setGenresList(genresData as GenreRow[]);
 
       if (user) {
-        const { data: p } = await supabase
+        const { data: p, error: profileLoadError } = await supabase
           .from('profiles_talent')
           .select('*')
           .eq('user_id', user.id)
           .maybeSingle();
+
+        if (profileLoadError) {
+          setLoadFailed(true);
+          setLoading(false);
+          return;
+        }
+
+        // Before the first save there is no row, and this is exactly when a
+        // lost draft costs the most: everything typed so far.
+        if (!p) {
+          try {
+            const raw = localStorage.getItem(`en4:profile-draft:${user.id}`);
+            const draft = raw ? JSON.parse(raw) : null;
+            if (draft?.values) {
+              reset({ ...draft.values, national_id_number: '' });
+              setDraftRestored(true);
+            }
+          } catch {
+            // Corrupt or unreadable draft: start with an empty form.
+          }
+        }
 
         if (p) {
           setTalentId(p.id);
@@ -420,37 +452,68 @@ export default function ProfileEditor() {
     return () => sub.unsubscribe();
   }, [loading, user, watch]);
 
-  const onSubmit = async (values: ProfileFormValues) => {
-    if (!user) return;
+  // The terms are asked for once, not on every save. Published terms are asked
+  // for until user_consents holds an acceptance of the current version, checked
+  // at the moment of saving because TermsGate may have recorded one since this
+  // page loaded. Draft terms cannot be recorded, so they show on a first save.
+  const mustAcceptTerms = async () =>
+    TALENT_TERMS_VERSION ? (await hasAcceptedTerms(user.id)) !== true : !talentId;
 
-    // Blank is only "no change" when a number is already on file. With no
-    // hash stored, blank means the NIC is never hashed at all -- the images
-    // upload via upload-document, submit-nic never runs, and the profile
-    // sits at kyc_status 'pending' with no error and no way forward.
-    // talent_identity_complete_when_submitted_check makes that row unable to
-    // leave 'pending', so the talent is stuck with nothing explaining why.
-    if (!kycData?.nic_last_four && !values.national_id_number) {
-      setError('national_id_number', {
-        type: 'manual',
-        message: 'Your NIC number is required to complete identity verification.',
-      });
+  // The NIC number is NOT required to save. It is the last step of the form,
+  // and nothing can be uploaded until the first save. A profile without one
+  // cannot be submitted: check_talent_completeness_before_submission refuses
+  // it and names 'NIC number' as what is missing.
+  const requestSave = async (values: ProfileFormValues, then: 'save' | 'submit') => {
+    if (!user || saving || submitting) return;
+    setSubmitError(null);
+    setSaving(true);
+    const ask = await mustAcceptTerms();
+    setSaving(false);
+    if (ask) {
+      setPendingSave({ values, then });
+      setAgreementError(null);
+      setShowAgreement(true);
       return;
     }
-
-    setPendingValues(values);
-    setShowAgreement(true);
-    setHasReadToBottom(false);
+    await runSave(values, then);
   };
 
-    const handleAgreement = async () => {
-    if (!user || !pendingValues) return;
+  const onSubmit = (values: ProfileFormValues) => requestSave(values, 'save');
+
+  const handleAgreement = async () => {
+    if (!pendingSave) return;
     setSaving(true);
+    setAgreementError(null);
+    try {
+      // Before the save, not after: nothing may be saved under terms whose
+      // acceptance was not recorded.
+      await recordTermsAcceptance();
+    } catch (e: any) {
+      setAgreementError(e.message);
+      setSaving(false);
+      return;
+    }
     setShowAgreement(false);
+    const { values, then } = pendingSave;
+    setPendingSave(null);
+    await runSave(values, then);
+  };
+
+  const runSave = async (values: ProfileFormValues, then: 'save' | 'submit') => {
+    const saved = await saveProfile(values, then);
+    if (saved && then === 'submit') await submitForApproval();
+  };
+
+  /** Returns true only when everything saved, rates included. */
+  const saveProfile = async (v: ProfileFormValues, then: 'save' | 'submit'): Promise<boolean> => {
+    if (!user) return false;
+    setSaving(true);
 
     try {
-      const v = pendingValues;
       const isApproved = approvalStatus === 'approved';
       let sentForReview = false;
+      const isFirstSave = !talentId;
+      let savedId = talentId;
 
       if (isApproved) {
         // ── Approved: review-tier changes go to review, not to the live row.
@@ -518,10 +581,15 @@ export default function ProfileEditor() {
         const { data: saved, error: profileError } = await supabase
           .from('profiles_talent')
           .upsert(row, { onConflict: 'user_id' })
-          .select('id')
+          .select('id, approval_status')
           .single();
         if (profileError) throw profileError;
-        if (saved?.id) setTalentId(saved.id);
+        // Kept locally as well as in state: state does not change until the
+        // next render, and the contact details below need the id now. Without
+        // it a first save dropped the email and mobile without saying so.
+        savedId = saved.id;
+        setTalentId(saved.id);
+        setApprovalStatus(saved.approval_status);
       }
 
       // Contact details live on talent_contact, not profiles_talent — that row
@@ -530,7 +598,7 @@ export default function ProfileEditor() {
       // profile's state. Separate statement, so a failure here leaves the
       // profile saved and the contact unsaved; the error is surfaced rather
       // than swallowed.
-      const contactId = talentId;
+      const contactId = savedId;
       if (contactId) {
         const { error: contactError } = await supabase
           .from('talent_contact')
@@ -553,10 +621,13 @@ export default function ProfileEditor() {
           'submit-nic',
           { body: { nic_number: v.national_id_number } },
         );
-        // invoke() does not surface 4xx JSON bodies as `error`, so a duplicate
-        // NIC (409) would otherwise look like success.
+        // invoke() reports a refusal as `error` with a generic message. The one
+        // written for the talent, such as an invalid or duplicate NIC, is in
+        // the unread body.
         if (nicError || nicData?.error) {
-          throw new Error(nicData?.error ?? nicError?.message ?? 'Failed to save identity number');
+          let message = nicData?.error;
+          try { message ??= (await (nicError as any)?.context?.json?.())?.error; } catch { /* not JSON */ }
+          throw new Error(message ?? 'Could not save your NIC number. Please try again.');
         }
         setKycData((prev: any) => ({
           ...prev,
@@ -572,13 +643,21 @@ export default function ProfileEditor() {
       // itself without discarding what else just saved.
       const rateError = await ratesRef.current?.save();
 
-      const outcome = !isApproved
+      const outcome = isFirstSave
+        ? 'Step 1 saved. You can now add your photos, videos, rates and NIC.'
+        : !isApproved
         ? 'Profile saved successfully!'
         : sentForReview
           ? 'Your changes have been sent for review. Your public profile keeps showing the previous version until two reviewers approve them.'
           : 'Saved. Nothing needed review.';
 
-      alert(rateError ? `${outcome}\n\nSome rates were not saved: ${rateError}` : outcome);
+      if (then === 'submit') {
+        // Everything else saved. Submitting now would send a profile whose
+        // rates are not the ones on screen.
+        if (rateError) setSubmitError(`Some rates were not saved: ${rateError}`);
+      } else {
+        alert(rateError ? `${outcome}\n\nSome rates were not saved: ${rateError}` : outcome);
+      }
       setIsEditing(false);
       // Saved: the draft has served its purpose and must not outlive it, or
       // the next visit restores values the talent already committed.
@@ -586,11 +665,14 @@ export default function ProfileEditor() {
         try { localStorage.removeItem(`en4:profile-draft:${user.id}`); } catch { /* nothing to do */ }
       }
       setDraftRestored(false);
+      return !rateError;
     } catch (error: any) {
-      alert(error.message ?? 'Could not save profile');
+      const message = error.message ?? 'Could not save profile';
+      if (then === 'submit') setSubmitError(message);
+      else alert(message);
+      return false;
     } finally {
       setSaving(false);
-      setPendingValues(null);
     }
   };
 
@@ -621,7 +703,7 @@ export default function ProfileEditor() {
       if (error) { setSubmitError(error.message); return; }
 
       if (data?.approval_status !== 'pending_approval') {
-        setSubmitError('Your profile could not be submitted. Save your changes first, then try again.');
+        setSubmitError('Your profile could not be submitted. Please try again, or email info@en4tainment.com.');
         return;
       }
 
@@ -670,11 +752,6 @@ export default function ProfileEditor() {
       alert(e?.message ?? 'Could not withdraw the change.');
       setWithdrawing(false);
     }
-  };
-
-  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
-    if (scrollHeight - scrollTop <= clientHeight + 50) setHasReadToBottom(true);
   };
 
   // Persist public asset metadata. No direct-DB fallback: process-upload is
@@ -860,6 +937,24 @@ export default function ProfileEditor() {
     );
   }
 
+  if (loadFailed) {
+    return (
+      <Page width="narrow">
+        <div role="alert" className="p-8 bg-white shadow-xl rounded-3xl text-center space-y-4">
+          <h1 className="text-2xl font-bold">We couldn&apos;t load your profile</h1>
+          <p className="text-gray-500">Check your connection and try again. Nothing has been lost.</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-6 py-3 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition-colors"
+          >
+            Try again
+          </button>
+        </div>
+      </Page>
+    );
+  }
+
   // Which controls carry the awaiting-review note, and whether the
   // review-tier fields are frozen. A submitted edit cannot be changed
   // (2026-12-10) and there is one slot per talent, so leaving the form
@@ -933,9 +1028,37 @@ export default function ProfileEditor() {
     );
   }
 
+  // After the approved and under-review screens, so it can never appear once a
+  // profile has been submitted.
+  if (!talentId && !checklistDone) {
+    return (
+      <Page width="narrow">
+        <SignupChecklist
+          onContinue={() => { setChecklistDone(true); window.scrollTo(0, 0); }}
+        />
+      </Page>
+    );
+  }
+
+  // Steps guide someone filling this in for the first time. An approved
+  // performer editing one field is not following them.
+  const step = (n: number, title: string) =>
+    approvalStatus === 'approved' ? title : `Step ${n}: ${title}`;
+  // Uploads and rates hang off the profile row, so there is nothing to attach
+  // them to until step 1 has been saved once.
+  const needsFirstSave = !talentId;
+
   return (
     <Page>
-      <div className="p-8 bg-white shadow-xl rounded-3xl">
+      {checklistOpen && (
+        <SignupChecklist
+          returning
+          onContinue={() => { setChecklistOpen(false); window.scrollTo(0, 0); }}
+        />
+      )}
+      {/* Hidden, not unmounted, while the checklist is open: TalentRates keeps
+          unsaved rates in its own state, and unmounting would lose them. */}
+      <div className={cn('p-8 bg-white shadow-xl rounded-3xl', checklistOpen && 'hidden')}>
       {draftRestored && (
         <div className="mb-6 flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
           <Info className="w-4 h-4 mt-0.5 shrink-0" />
@@ -949,6 +1072,15 @@ export default function ProfileEditor() {
         <div>
           <h1 className="text-4xl font-bold tracking-tight">Artist Profile</h1>
           <p className="text-gray-500">Complete your details to start receiving bookings.</p>
+          {approvalStatus !== 'approved' && (
+            <button
+              type="button"
+              onClick={() => { setChecklistOpen(true); window.scrollTo(0, 0); }}
+              className="mt-2 text-sm font-medium text-emerald-700 underline"
+            >
+              What you need
+            </button>
+          )}
         </div>
         <button
           onClick={handleSubmit(onSubmit)}
@@ -983,215 +1115,9 @@ export default function ProfileEditor() {
       )}
 
       <form className="space-y-12">
-        {/* Media & Identity */}
-        <section className="space-y-6">
-          <h2 className="text-xl font-semibold border-b pb-2">Media &amp; Identity</h2>
-
-          {!talentId && (
-            <p className="text-sm bg-amber-50 text-amber-800 border border-amber-200 rounded-xl p-3">
-              Save your profile once before uploading images or identity documents.
-            </p>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-            <div className="flex flex-col items-center space-y-4">
-              <div className="w-32 h-32 rounded-full bg-gray-100 border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden relative group">
-                {avatarShown
-                  ? <img src={cldImage(avatarShown, 'card')} className="w-full h-full object-cover" alt="Profile" decoding="async" />
-                  : <Camera className="text-gray-400" />}
-                {/* No upload control while an edit is pending: process-upload
-                    refuses it, because folding a photo into a submitted edit
-                    would modify it. Better to not offer the action than to
-                    offer it and refuse. */}
-                {!reviewLocked && (
-                  <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
-                    <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
-                           onChange={(e) => handleFileUpload(e, 'avatar')} />
-                    {uploadingTarget === 'avatar'
-                      ? <Loader2 className="text-white w-6 h-6 animate-spin" />
-                      : <Upload className="text-white w-6 h-6" />}
-                  </label>
-                )}
-              </div>
-              <span className="text-sm font-medium flex items-center">
-                Profile Picture<Req />
-                <InfoTooltip content="Upload a clear, high-quality photo of yourself, the band, or logo. This will primarily be used in the app." />
-              </span>
-              <PendingNote show={pending.has('avatar')} />
-            </div>
-
-            <div className="flex flex-col items-center space-y-4">
-              <div className="w-full aspect-[16/9] rounded-2xl bg-gray-100 border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden relative group">
-                {coverShown
-                  ? <img src={cldImage(coverShown, 'gallery')} className="w-full h-full object-cover" alt="Cover" decoding="async" />
-                  : <ImageIcon className="text-gray-400" />}
-                {!reviewLocked && (
-                  <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
-                    <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
-                           onChange={(e) => handleFileUpload(e, 'cover')} />
-                    {uploadingTarget === 'cover'
-                      ? <Loader2 className="text-white w-6 h-6 animate-spin" />
-                      : <Upload className="text-white w-6 h-6" />}
-                  </label>
-                )}
-              </div>
-              <span className="text-sm font-medium flex items-center">
-                Profile Cover Picture<Req />
-                <InfoTooltip content="This image appears at the top of your Web profile page. Choose a visually striking photo that showcases your performance style, stage presence, or artistic identity." />
-              </span>
-              <PendingNote show={pending.has('cover')} />
-            </div>
-
-            <div className="md:col-span-2 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold">Identity Verification</h3>
-                {kycData?.kyc_status && (
-                  <span className={cn(
-                    'px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest',
-                    kycData.kyc_status === 'verified'  ? 'bg-emerald-100 text-emerald-700' :
-                    kycData.kyc_status === 'submitted' ? 'bg-blue-100 text-blue-700' :
-                    kycData.kyc_status === 'pending'   ? 'bg-yellow-100 text-yellow-700' :
-                    'bg-red-100 text-red-700',
-                  )}>
-                    {kycData.kyc_status}
-                  </span>
-                )}
-              </div>
-
-              {/* PDPA s.11: this must be readable before the NIC is collected.
-                  It is a notice, not a consent record. If what it describes
-                  changes, change talent-privacy-policy.md in the same PR. */}
-              {!identityLocked && (
-                <div className="p-4 bg-gray-50 rounded-xl border border-gray-100 space-y-2 text-xs text-gray-600">
-                  <p className="font-bold text-gray-900">Why we ask for your NIC</p>
-                  <ul className="list-disc pl-4 space-y-1">
-                    <li>En4tainment uses it only to confirm who you are and to stop duplicate accounts. It never appears on your profile, and clients never see it.</li>
-                    <li>We don&apos;t store your full NIC number. We keep a scrambled version that can&apos;t be read back, plus the last four digits.</li>
-                    <li>Your photos go into private storage. Only our verification team can open them, and each time they do is recorded.</li>
-                    <li>We keep these details while your account is active, then for as long as our legal record-keeping requires.</li>
-                    <li>Our database is hosted in Mumbai, India, and the photos are stored with Cloudflare, so your details are held outside Sri Lanka.</li>
-                    <li>You don&apos;t have to provide it, but we can&apos;t approve your profile without it.</li>
-                  </ul>
-                  <p>To see, correct or delete your details, email privacy@en4tainment.com.</p>
-                </div>
-              )}
-              
-              <div className="grid grid-cols-2 gap-4">
-                {(['nic_front', 'nic_back'] as const).map((side) => {
-                  const label  = side === 'nic_front' ? 'NIC Front' : 'NIC Back';
-                  const column = side === 'nic_front' ? 'nic_front_public_id' : 'nic_back_public_id';
-                  return (
-                    <div key={side} className="space-y-2">
-                      <label className="text-sm font-medium flex items-center">
-                        {label}<Req />
-                        <InfoTooltip content="Stored in private encrypted storage, never publicly accessible, and only viewable by verification staff. Maximum size 2MB." />
-                      </label>
-                      <div className="h-32 bg-gray-50 rounded-xl border border-dashed flex items-center justify-center relative overflow-hidden">
-                        {uploadingTarget === side ? (
-                          <Loader2 className="w-8 h-8 text-gray-400 animate-spin" />
-                        ) : kycData?.[column] ? (
-                          <div className="flex flex-col items-center gap-2">
-                            <CheckCircle2 className="w-8 h-8 text-emerald-500" />
-                            <span className="text-xs font-medium text-emerald-600">Uploaded</span>
-                          </div>
-                        ) : (
-                          <Upload className="text-gray-300" />
-                        )}
-                        {/* D-060: the NIC images are `locked` once approved.
-                            Replacing one invalidates the verification as
-                            surely as changing the number, and an edit review
-                            deliberately does no KYC re-check. */}
-                        {!identityLocked && (
-                          <input
-                            type="file"
-                            className="absolute inset-0 opacity-0 cursor-pointer"
-                            accept="image/jpeg,image/png,image/webp,application/pdf"
-                            onChange={(e) => handleFileUpload(e, side)}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm font-medium">National ID Number<Req /></label>
-                <input
-                  {...register('national_id_number')}
-                  disabled={identityLocked}
-                  placeholder={kycData?.nic_last_four ? 'Enter a new number to replace' : '200012345678 or 901234567V'}
-                  className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500"
-                />
-                {identityLocked ? (
-                  <p className="text-xs text-gray-500">
-                    On file: •••••••••{kycData?.nic_last_four}. Your identity details
-                    are fixed once your profile is verified — contact En4tainment if
-                    they need to change.
-                  </p>
-                ) : kycData?.nic_last_four ? (
-                  <p className="text-xs text-gray-500">
-                    On file: •••••••••{kycData.nic_last_four} — leave blank to keep it unchanged.
-                  </p>
-                ) : (
-                  <p className="text-xs text-gray-500">
-                    Required. Your NIC number is hashed on our servers and never
-                    stored in full.
-                  </p>
-                )}
-                {errors.national_id_number && (
-                  <p className="text-red-500 text-xs">{errors.national_id_number.message}</p>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Feature Pictures */}
-          <div className="space-y-4">
-            <h3 className="text-sm font-bold flex items-center">
-              Profile Feature Pictures<Req />
-              <InfoTooltip content="These images appear on your Web profile page. One is required, but three give a client more of your work to look at. Choose visually striking photos that showcase your performance style, stage presence, or artistic identity." />
-            </h3>
-            <p className="text-xs text-gray-500">
-              At least one is required before you can submit. Three give a client more to look at.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              {FEATURE_SLOTS.map((idx) => {
-                // A replacement waits at a staging slot while the live photo
-                // stays public. The tile shows the replacement, with the note
-                // saying what the public still sees.
-                const stagedPhoto = stagedFeatures.find((f) => f.sort_order === idx);
-                const shownUrl    = stagedPhoto?.secure_url ?? featureUrl(idx);
-                // A rejected edit occupies the one slot and can never be
-                // approved, so process-upload refuses new photos until it is
-                // cleared. One replacement per position at a time.
-                const slotBlocked = pendingEdit?.status === 'rejected' || Boolean(stagedPhoto);
-                return (
-                  <div key={idx} className="space-y-1">
-                    <div className="h-40 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200 flex items-center justify-center relative overflow-hidden group">
-                      {shownUrl
-                        ? <img src={cldImage(shownUrl, 'gallery')} className="w-full h-full object-cover" alt={`Feature ${idx + 1}`} decoding="async" />
-                        : <ImageIcon className="text-gray-300 w-8 h-8" />}
-                      {!slotBlocked && (
-                        <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
-                          <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
-                                 onChange={(e) => handleFileUpload(e, 'feature', idx)} />
-                          {uploadingTarget === `feature-${idx}`
-                            ? <Loader2 className="text-white w-6 h-6 animate-spin" />
-                            : <Upload className="text-white w-6 h-6" />}
-                        </label>
-                      )}
-                    </div>
-                    <PendingNote show={Boolean(stagedPhoto)} />
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* Basic Info */}
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <section className="space-y-8">
+          <h2 className="text-2xl font-bold border-b pb-2">{step(1, 'You and your act')}</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-2">
             <label className="text-sm font-medium flex items-center">
               Stage Name<Req />
@@ -1239,86 +1165,14 @@ export default function ProfileEditor() {
             </p>
             {errors.date_of_birth && <p className="text-red-500 text-xs">{errors.date_of_birth.message}</p>}
           </div>
-        </section>
-
-        {/* Rates are per event category (D-038) and live in talent_rates, not
-            profiles_talent. They save as their own step, so a 30-day cooldown on
-            one category cannot block an unrelated profile edit. D-060 puts them
-            in `free`, so they stay editable even while an edit is in review. */}
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold border-b pb-2">Your Rates</h2>
-          <TalentRates ref={ratesRef} talentId={talentId} />
-        </section>
-
-        {/* Social Links */}
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold border-b pb-2">Social Proof (FB/IG)</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-2">
-              <label className="text-sm font-medium flex items-center">
-                Trailer Video Link<Req />
-                <InfoTooltip content="A short video that represents your act. Think of it as your highlight reel." />
-              </label>
-              <input {...register('trailer_link')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="https://..." />
-              <PendingNote show={pending.has('trailer_link')} />
-              {errors.trailer_link && <p className="text-red-500 text-xs">{errors.trailer_link.message}</p>}
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium flex items-center">
-                Live Performance Link<Req />
-                <InfoTooltip content="A recording or stream of a live performance, so clients can gauge your stage presence." />
-              </label>
-              <input {...register('live_link')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="https://..." />
-              <PendingNote show={pending.has('live_link')} />
-              {errors.live_link && <p className="text-red-500 text-xs">{errors.live_link.message}</p>}
-            </div>
-          </div>
-        </section>
-
-        {/* Locations */}
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold border-b pb-2 flex items-center">
-            Travel &amp; Locations
-            <InfoTooltip content="The areas you're willing to travel to for bookings." />
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* fieldset rather than a disabled prop: TownAutocomplete renders
-                its own input, and a disabled fieldset disables every control
-                inside it without that component needing to know. */}
-            <fieldset disabled={reviewLocked} className="space-y-2 border-0 p-0 m-0 min-w-0">
-              <label className="text-sm font-medium">Primary Location<Req /></label>
-              <TownAutocomplete
-                value={watch('primary_location') ?? ''}
-                townId={watch('base_town_id') ?? null}
-                invalid={!!(errors.base_town_id || errors.primary_location)}
-                onChange={(pick, text) => {
-                  setValue('primary_location', pick ? pick.label : text, { shouldDirty: true });
-                  setValue('base_town_id', pick ? pick.id : null, { shouldDirty: true, shouldValidate: !!pick });
-                }}
-              />
-              <PendingNote show={pending.has('primary_location')} />
-              {errors.base_town_id
-                ? <p className="text-red-500 text-xs">{errors.base_town_id.message}</p>
-                : errors.primary_location && <p className="text-red-500 text-xs">{errors.primary_location.message}</p>}
-            </fieldset>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Other Locations Willing to Travel</label>
-              <div className="grid grid-cols-2 gap-2">
-                {[0, 1, 2, 3].map((i) => (
-                  <input key={i} {...register(`secondary_locations.${i}` as const)} disabled={reviewLocked} className="w-full p-2 rounded-lg border text-sm disabled:bg-gray-50 disabled:text-gray-500" placeholder={`Location ${i + 1}`} />
-                ))}
-              </div>
-              <PendingNote show={pending.has('secondary_locations')} />
-            </div>
-          </div>
-        </section>
+        </div>
 
         {/* Performance Details */}
                 <section className="space-y-6">
-          <h2 className="text-xl font-semibold border-b pb-2 flex items-center">
+          <h3 className="text-lg font-semibold flex items-center">
             Performance Details
             <InfoTooltip content="What clients can expect from your performance — genre, style, and ensemble." />
-          </h2>
+          </h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-2">
               <label className="text-sm font-medium">Performance Type</label>
@@ -1394,6 +1248,318 @@ export default function ProfileEditor() {
           </div>
         </section>
 
+        {/* Locations */}
+        <section className="space-y-4">
+          <h3 className="text-lg font-semibold flex items-center">
+            Travel &amp; Locations
+            <InfoTooltip content="The areas you're willing to travel to for bookings." />
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* fieldset rather than a disabled prop: TownAutocomplete renders
+                its own input, and a disabled fieldset disables every control
+                inside it without that component needing to know. */}
+            <fieldset disabled={reviewLocked} className="space-y-2 border-0 p-0 m-0 min-w-0">
+              <label className="text-sm font-medium">Primary Location<Req /></label>
+              <TownAutocomplete
+                value={watch('primary_location') ?? ''}
+                townId={watch('base_town_id') ?? null}
+                invalid={!!(errors.base_town_id || errors.primary_location)}
+                onChange={(pick, text) => {
+                  setValue('primary_location', pick ? pick.label : text, { shouldDirty: true });
+                  setValue('base_town_id', pick ? pick.id : null, { shouldDirty: true, shouldValidate: !!pick });
+                }}
+              />
+              <PendingNote show={pending.has('primary_location')} />
+              {errors.base_town_id
+                ? <p className="text-red-500 text-xs">{errors.base_town_id.message}</p>
+                : errors.primary_location && <p className="text-red-500 text-xs">{errors.primary_location.message}</p>}
+            </fieldset>
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Other Locations Willing to Travel</label>
+              <div className="grid grid-cols-2 gap-2">
+                {[0, 1, 2, 3].map((i) => (
+                  <input key={i} {...register(`secondary_locations.${i}` as const)} disabled={reviewLocked} className="w-full p-2 rounded-lg border text-sm disabled:bg-gray-50 disabled:text-gray-500" placeholder={`Location ${i + 1}`} />
+                ))}
+              </div>
+              <PendingNote show={pending.has('secondary_locations')} />
+            </div>
+          </div>
+        </section>
+
+          {needsFirstSave && (
+            <button
+              type="button"
+              onClick={handleSubmit(onSubmit)}
+              disabled={saving}
+              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition-colors disabled:opacity-50"
+            >
+              {saving ? 'Saving...' : 'Save and continue'}
+            </button>
+          )}
+        </section>
+
+        <section className="space-y-8">
+          <h2 className="text-2xl font-bold border-b pb-2">{step(2, 'Photos, videos and rates')}</h2>
+          {needsFirstSave && (
+            <p className="text-sm bg-amber-50 text-amber-800 border border-amber-200 rounded-xl p-3">
+              Save step 1 to unlock this part.
+            </p>
+          )}
+          <fieldset disabled={needsFirstSave} className={cn('space-y-8 border-0 p-0 m-0 min-w-0', needsFirstSave && 'opacity-50')}>
+          <div className="@container">
+          <div className="grid grid-cols-1 @md:grid-cols-[auto_1fr] gap-8 items-start">
+            <div className="flex flex-col items-center space-y-4">
+              <div className="w-32 h-32 rounded-full bg-gray-100 border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden relative group">
+                {avatarShown
+                  ? <img src={cldImage(avatarShown, 'card')} className="w-full h-full object-cover" alt="Profile" decoding="async" />
+                  : <Camera className="text-gray-400" />}
+                {/* No upload control while an edit is pending: process-upload
+                    refuses it, because folding a photo into a submitted edit
+                    would modify it. Better to not offer the action than to
+                    offer it and refuse. */}
+                {!reviewLocked && (
+                  <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
+                    <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
+                           onChange={(e) => handleFileUpload(e, 'avatar')} />
+                    {uploadingTarget === 'avatar'
+                      ? <Loader2 className="text-white w-6 h-6 animate-spin" />
+                      : <Upload className="text-white w-6 h-6" />}
+                  </label>
+                )}
+              </div>
+              <span className="text-sm font-medium flex items-center">
+                Profile Picture<Req />
+                <InfoTooltip content="Upload a clear, high-quality photo of yourself, the band, or logo. This will primarily be used in the app." />
+              </span>
+              <PendingNote show={pending.has('avatar')} />
+            </div>
+
+            <div className="flex flex-col items-center space-y-4">
+              <div className="w-full max-w-md aspect-[16/9] rounded-2xl bg-gray-100 border-2 border-dashed border-gray-300 flex items-center justify-center overflow-hidden relative group">
+                {coverShown
+                  ? <img src={cldImage(coverShown, 'gallery')} className="w-full h-full object-cover" alt="Cover" decoding="async" />
+                  : <ImageIcon className="text-gray-400" />}
+                {!reviewLocked && (
+                  <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
+                    <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
+                           onChange={(e) => handleFileUpload(e, 'cover')} />
+                    {uploadingTarget === 'cover'
+                      ? <Loader2 className="text-white w-6 h-6 animate-spin" />
+                      : <Upload className="text-white w-6 h-6" />}
+                  </label>
+                )}
+              </div>
+              <span className="text-sm font-medium flex items-center">
+                Profile Cover Picture<Req />
+                <InfoTooltip content="This image appears at the top of your Web profile page. Choose a visually striking photo that showcases your performance style, stage presence, or artistic identity." />
+              </span>
+              <PendingNote show={pending.has('cover')} />
+            </div>
+          </div>
+          </div>
+
+          {/* Feature Pictures */}
+          <div className="space-y-4">
+            <h3 className="text-sm font-bold flex items-center">
+              Profile Feature Pictures<Req />
+              <InfoTooltip content="These images appear on your Web profile page. One is required, but three give a client more of your work to look at. Choose visually striking photos that showcase your performance style, stage presence, or artistic identity." />
+            </h3>
+            <p className="text-xs text-gray-500">
+              At least one is required before you can submit. Three give a client more to look at.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {FEATURE_SLOTS.map((idx) => {
+                // A replacement waits at a staging slot while the live photo
+                // stays public. The tile shows the replacement, with the note
+                // saying what the public still sees.
+                const stagedPhoto = stagedFeatures.find((f) => f.sort_order === idx);
+                const shownUrl    = stagedPhoto?.secure_url ?? featureUrl(idx);
+                // A rejected edit occupies the one slot and can never be
+                // approved, so process-upload refuses new photos until it is
+                // cleared. One replacement per position at a time.
+                const slotBlocked = pendingEdit?.status === 'rejected' || Boolean(stagedPhoto);
+                return (
+                  <div key={idx} className="space-y-1">
+                    <div className="h-40 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200 flex items-center justify-center relative overflow-hidden group">
+                      {shownUrl
+                        ? <img src={cldImage(shownUrl, 'gallery')} className="w-full h-full object-cover" alt={`Feature ${idx + 1}`} decoding="async" />
+                        : <ImageIcon className="text-gray-300 w-8 h-8" />}
+                      {!slotBlocked && (
+                        <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
+                          <input type="file" className="hidden" accept="image/jpeg,image/png,image/webp"
+                                 onChange={(e) => handleFileUpload(e, 'feature', idx)} />
+                          {uploadingTarget === `feature-${idx}`
+                            ? <Loader2 className="text-white w-6 h-6 animate-spin" />
+                            : <Upload className="text-white w-6 h-6" />}
+                        </label>
+                      )}
+                    </div>
+                    <PendingNote show={Boolean(stagedPhoto)} />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+        {/* Social Links */}
+        <section className="space-y-4">
+          <h3 className="text-lg font-semibold">Videos</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="space-y-2">
+              <label className="text-sm font-medium flex items-center">
+                Trailer Video Link<Req />
+                <InfoTooltip content="A short video that represents your act. Think of it as your highlight reel." />
+              </label>
+              <input {...register('trailer_link')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="https://..." />
+              <PendingNote show={pending.has('trailer_link')} />
+              {errors.trailer_link && <p className="text-red-500 text-xs">{errors.trailer_link.message}</p>}
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium flex items-center">
+                Live Performance Link<Req />
+                <InfoTooltip content="A recording or stream of a live performance, so clients can gauge your stage presence." />
+              </label>
+              <input {...register('live_link')} disabled={reviewLocked} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500" placeholder="https://..." />
+              <PendingNote show={pending.has('live_link')} />
+              {errors.live_link && <p className="text-red-500 text-xs">{errors.live_link.message}</p>}
+            </div>
+          </div>
+        </section>
+
+        {/* Rates are per event category (D-038) and live in talent_rates, not
+            profiles_talent. They save as their own step, so a 30-day cooldown on
+            one category cannot block an unrelated profile edit. D-060 puts them
+            in `free`, so they stay editable even while an edit is in review. */}
+        <section className="space-y-4">
+          <h3 className="text-lg font-semibold">Your Rates</h3>
+          <TalentRates ref={ratesRef} talentId={talentId} />
+        </section>
+          </fieldset>
+        </section>
+
+        <section className="space-y-6">
+          <h2 className="text-2xl font-bold border-b pb-2">{step(3, 'Identity')}</h2>
+          {needsFirstSave && (
+            <p className="text-sm bg-amber-50 text-amber-800 border border-amber-200 rounded-xl p-3">
+              Save step 1 to unlock this part.
+            </p>
+          )}
+          <fieldset disabled={needsFirstSave} className={cn('border-0 p-0 m-0 min-w-0', needsFirstSave && 'opacity-50')}>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold">Identity Verification</h3>
+                {kycData?.kyc_status && (
+                  <span className={cn(
+                    'px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest',
+                    kycData.kyc_status === 'verified'  ? 'bg-emerald-100 text-emerald-700' :
+                    kycData.kyc_status === 'submitted' ? 'bg-blue-100 text-blue-700' :
+                    kycData.kyc_status === 'pending'   ? 'bg-yellow-100 text-yellow-700' :
+                    'bg-red-100 text-red-700',
+                  )}>
+                    {kycData.kyc_status}
+                  </span>
+                )}
+              </div>
+
+              {/* PDPA s.11: this must be readable before the NIC is collected.
+                  It is a notice, not a consent record. If what it describes
+                  changes, change talent-privacy-policy.md in the same PR. */}
+              {!identityLocked && (
+                <div className="p-4 bg-gray-50 rounded-xl border border-gray-100 space-y-2 text-xs text-gray-600">
+                  <p className="font-bold text-gray-900">Why we ask for your NIC</p>
+                  <ul className="list-disc pl-4 space-y-1">
+                    <li>En4tainment uses it only to confirm who you are and to stop duplicate accounts. It never appears on your profile, and clients never see it.</li>
+                    <li>We don&apos;t store your full NIC number. We keep a scrambled version that can&apos;t be read back, plus the last four digits.</li>
+                    <li>Your photos go into private storage. Only our verification team can open them, and each time they do is recorded.</li>
+                    <li>We keep these details while your account is active, then for as long as our legal record-keeping requires.</li>
+                    <li>Our database is hosted in Mumbai, India, and the photos are stored with Cloudflare, so your details are held outside Sri Lanka.</li>
+                    <li>You don&apos;t have to provide it, but we can&apos;t approve your profile without it.</li>
+                  </ul>
+                  <p>To see, correct or delete your details, email privacy@en4tainment.com.</p>
+                </div>
+              )}
+              
+              <div className="grid grid-cols-2 gap-4">
+                {(['nic_front', 'nic_back'] as const).map((side) => {
+                  const label  = side === 'nic_front' ? 'NIC Front' : 'NIC Back';
+                  const column = side === 'nic_front' ? 'nic_front_public_id' : 'nic_back_public_id';
+                  return (
+                    <div key={side} className="space-y-2">
+                      <label className="text-sm font-medium flex items-center">
+                        {label}<Req />
+                        <InfoTooltip content="Stored in private encrypted storage, never publicly accessible, and only viewable by verification staff. Maximum size 5MB." />
+                      </label>
+                      <div className="h-32 bg-gray-50 rounded-xl border border-dashed flex items-center justify-center relative overflow-hidden">
+                        {uploadingTarget === side ? (
+                          <Loader2 className="w-8 h-8 text-gray-400 animate-spin" />
+                        ) : kycData?.[column] ? (
+                          <div className="flex flex-col items-center gap-2">
+                            <CheckCircle2 className="w-8 h-8 text-emerald-500" />
+                            <span className="text-xs font-medium text-emerald-600">Uploaded</span>
+                          </div>
+                        ) : (
+                          <Upload className="text-gray-300" />
+                        )}
+                        {/* D-060: the NIC images are `locked` once approved.
+                            Replacing one invalidates the verification as
+                            surely as changing the number, and an edit review
+                            deliberately does no KYC re-check. */}
+                        {!identityLocked && (
+                          <input
+                            type="file"
+                            className="absolute inset-0 opacity-0 cursor-pointer"
+                            accept="image/jpeg,image/png,image/webp,application/pdf"
+                            onChange={(e) => handleFileUpload(e, side)}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-sm font-medium">National ID Number<Req /></label>
+                <input
+                  {...register('national_id_number')}
+                  disabled={identityLocked}
+                  placeholder={kycData?.nic_last_four ? 'Enter a new number to replace' : '200012345678 or 901234567V'}
+                  className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none disabled:bg-gray-50 disabled:text-gray-500"
+                />
+                {identityLocked ? (
+                  <p className="text-xs text-gray-500">
+                    On file: •••••••••{kycData?.nic_last_four}. Your identity details
+                    are fixed once your profile is verified — contact En4tainment if
+                    they need to change.
+                  </p>
+                ) : kycData?.nic_last_four ? (
+                  <p className="text-xs text-gray-500">
+                    On file: •••••••••{kycData.nic_last_four} — leave blank to keep it unchanged.
+                  </p>
+                ) : (
+                  <p className="text-xs text-gray-500">
+                    Required. Your NIC number is hashed on our servers and never
+                    stored in full.
+                  </p>
+                )}
+                {errors.national_id_number && (
+                  <p className="text-red-500 text-xs">{errors.national_id_number.message}</p>
+                )}
+              </div>
+            </div>
+          </fieldset>
+          {!needsFirstSave && approvalStatus !== 'approved' && (
+            <button
+              type="button"
+              onClick={handleSubmit(onSubmit)}
+              disabled={saving}
+              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition-colors disabled:opacity-50"
+            >
+              {saving ? 'Saving...' : 'Save profile'}
+            </button>
+          )}
+        </section>
+
         {/* Nothing in the app could previously set pending_approval, so the four
             database gates guarded a transition nothing could trigger. This is
             the handle on that door. */}
@@ -1401,8 +1567,8 @@ export default function ProfileEditor() {
           <section className="space-y-3 border-t pt-6">
             <h2 className="text-xl font-semibold">Ready to be listed?</h2>
             <p className="text-sm text-gray-600">
-              Save your profile first. Submitting sends it to our team for review —
-              you won't be able to edit it while it's being reviewed.
+              This saves your profile and sends it to our team for review. You
+              won&apos;t be able to edit it while it&apos;s being reviewed.
             </p>
             {submitError && (
               <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 text-sm" role="alert">
@@ -1411,80 +1577,30 @@ export default function ProfileEditor() {
             )}
             <button
               type="button"
-              onClick={submitForApproval}
-              disabled={submitting}
+              onClick={handleSubmit(
+                (values) => requestSave(values, 'submit'),
+                () => setSubmitError('Some details above need fixing first. Look for the messages in red.'),
+              )}
+              disabled={submitting || saving}
               className="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 text-white font-semibold disabled:opacity-50"
             >
-              {submitting ? 'Submitting…' : 'Submit for approval'}
+              {submitting || saving ? 'Submitting…' : 'Submit for approval'}
             </button>
           </section>
         )}
       </form>
 
-      {/* Agreement Modal */}
-      <AnimatePresence>
-        {showAgreement && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
-            <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              onClick={() => setShowAgreement(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-2xl bg-white rounded-[2.5rem] shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
-            >
-              <div className="p-8 border-b flex items-center justify-between bg-gray-50/50">
-                <div>
-                  <h2 className="text-2xl font-black tracking-tight">Artist Agreement</h2>
-                  <p className="text-sm text-gray-500 font-medium">Please review and accept to continue</p>
-                </div>
-                <button onClick={() => setShowAgreement(false)} className="p-2 hover:bg-gray-200 rounded-full transition-colors">
-                  <X className="w-6 h-6" />
-                </button>
-              </div>
-
-              <div ref={agreementRef} onScroll={handleScroll}
-                   className="flex-1 overflow-y-auto p-8 scroll-smooth">
-                <div className="legal-doc">
-                  <Markdown>{stripInternalNotice(termsMarkdown)}</Markdown>
-                </div>
-                {!hasReadToBottom && (
-                  <div className="sticky bottom-0 left-0 right-0 py-4 bg-gradient-to-t from-white to-transparent flex justify-center">
-                    <div className="bg-emerald-50 text-emerald-700 px-4 py-2 rounded-full text-xs font-bold animate-bounce shadow-sm border border-emerald-100">
-                      Scroll to bottom to accept ↓
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-8 border-t bg-gray-50/50 flex flex-col sm:flex-row gap-4 items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-medium text-gray-500">
-                  {hasReadToBottom ? (
-                    <span className="flex items-center gap-1 text-emerald-600">
-                      <CheckCircle2 className="w-4 h-4" /> Ready to accept
-                    </span>
-                  ) : (
-                    <span>Please read the full agreement</span>
-                  )}
-                </div>
-                <div className="flex gap-3 w-full sm:w-auto">
-                  <button onClick={() => setShowAgreement(false)}
-                          className="flex-1 sm:flex-none px-8 py-4 text-gray-600 font-bold hover:bg-gray-100 rounded-2xl transition-colors">
-                    Cancel
-                  </button>
-                  <button onClick={handleAgreement} disabled={!hasReadToBottom}
-                          className="flex-1 sm:flex-none px-10 py-4 bg-emerald-600 text-white rounded-2xl font-bold hover:bg-emerald-700 transition-all disabled:opacity-50 disabled:grayscale shadow-lg shadow-emerald-200 active:scale-95">
-                    I Agree &amp; Save
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      <TermsDialog
+        open={showAgreement}
+        title="Artist Agreement"
+        intro="Please review and accept to continue"
+        acceptLabel="I Agree & Save"
+        cancelLabel="Cancel"
+        busy={saving}
+        error={agreementError}
+        onAccept={handleAgreement}
+        onCancel={() => setShowAgreement(false)}
+      />
     </div>
     </Page>
   );

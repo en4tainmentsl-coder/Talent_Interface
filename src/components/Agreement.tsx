@@ -4,6 +4,7 @@ import termsMarkdown from '../../docs/legal/talent-terms.md?raw';
 import { FileText } from 'lucide-react';
 import { stripInternalNotice } from '../utils';
 import Page from './Page';
+import { TALENT_TERMS_VERSION } from '../consent';
 
 export default function Agreement() {
   return (
@@ -24,6 +25,7 @@ export default function Agreement() {
         </div>
       </div>
 
+      {!TALENT_TERMS_VERSION && (
       <div className="bg-amber-50 border border-amber-100 rounded-3xl p-8 text-center">
         <p className="text-amber-900 font-medium">
           These terms are still in draft and are not yet in force. We will ask you to
@@ -31,6 +33,7 @@ export default function Agreement() {
           email when that happens.
         </p>
       </div>
+      )}
     </Page>
   );
 }
