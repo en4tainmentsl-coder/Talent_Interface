@@ -1,8 +1,13 @@
-import {StrictMode} from 'react';
+import {StrictMode, Suspense, lazy} from 'react';
 import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+
+// Reached from an email, possibly by someone who is not signed in, so it sits
+// outside App, which shows the sign-in screen to anyone without a session.
+const ConfirmContact = lazy(() => import('./components/ConfirmContact'));
+const isConfirmContact = window.location.pathname === '/confirm-contact';
 
 // vite-plugin-pwa's auto-injected registration performs no periodic update
 // check, and this is a hash-routed SPA, so after first load the browser may go
@@ -24,6 +29,6 @@ registerSW({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {isConfirmContact ? <Suspense fallback={null}><ConfirmContact /></Suspense> : <App />}
   </StrictMode>,
 );

@@ -91,7 +91,20 @@ function layout(heading: string, bodyHtml: string): string {
 type Built = { to: string; subject: string; html: string; text: string; replyTo?: string }
 
 // Templates that fix their own recipient and ignore any supplied "to".
-const INTERNAL_TEMPLATES = new Set(['deletion_requested_admin', 'contact_received', 'booking_created_admin'])
+const INTERNAL_TEMPLATES = new Set(['deletion_requested_admin', 'contact_received', 'booking_created_admin', 'contact_change_refused_admin'])
+
+// The contact-change emails list only what is changing. Values arrive masked.
+function contactChanges(d: Record<string, unknown>): { text: string; html: string } {
+  const lines: [string, string][] = []
+  if (d.new_email)  lines.push(['New email', String(d.new_email)])
+  if (d.new_mobile) lines.push(['New mobile', String(d.new_mobile)])
+  return {
+    text: lines.map(([k, v]) => `${k}: ${v}.`).join(' '),
+    html: `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 16px 0;font-size:15px">${
+      lines.map(([k, v]) => `<tr><td style="padding:4px 24px 4px 0;color:#737373">${k}</td><td style="padding:4px 0"><strong>${esc(v)}</strong></td></tr>`).join('')
+    }</table>`,
+  }
+}
 
 const TEMPLATES: Record<string, (d: Record<string, unknown>, to: string | null) => Built> = {
 
@@ -287,6 +300,55 @@ const TEMPLATES: Record<string, (d: Record<string, unknown>, to: string | null) 
         <p>Booking ID: <code>${ref}</code></p>
         <p style="padding:16px;background:#fef2f2;border-radius:4px">
           The booking is <strong>pending</strong>. Payment is arranged manually until PayHere ships, so it will not progress on its own.</p>`),
+    }
+  },
+
+  // Goes to the OLD address, and is the only thing that can confirm the change.
+  contact_change_confirm: (d, to) => {
+    const c = contactChanges(d)
+    const link = String(d.link ?? '')
+    return {
+      to: to!,
+      subject: 'Confirm the change to your contact details',
+      text: `Hi ${String(d.stage_name ?? '')}, someone signed in to your En4tainment profile asked to change your contact details. ${c.text} Nothing changes until you confirm. Open this link within 24 hours to confirm it, or to tell us it wasn't you: ${link}`,
+      html: layout('Confirm the change to your contact details', `
+        <p>Hi ${esc(d.stage_name)},</p>
+        <p>Someone signed in to your En4tainment profile asked to change your contact details.</p>
+        ${c.html}
+        <p><strong>Nothing changes until you confirm.</strong> Open the link within 24 hours to confirm it, or to tell us it wasn't you.</p>
+        <p><a href="${esc(link)}" style="display:inline-block;padding:11px 24px;background:#171717;color:#fff;text-decoration:none;border-radius:8px">Review this change</a></p>
+        <p style="font-size:14px;color:#525252">Please don't forward this email. Anyone with the link can confirm the change.</p>`),
+    }
+  },
+
+  // Goes to the old and the new address.
+  contact_change_done: (d, to) => {
+    const c = contactChanges(d)
+    return {
+      to: to!,
+      subject: 'Your contact details have changed',
+      text: `Hi ${String(d.stage_name ?? '')}, the contact details on your En4tainment profile have changed. ${c.text} The way you sign in has not changed. If this wasn't you, reply to this email straight away.`,
+      html: layout('Your contact details have changed', `
+        <p>Hi ${esc(d.stage_name)},</p>
+        <p>The contact details on your En4tainment profile have changed.</p>
+        ${c.html}
+        <p>The way you sign in has not changed.</p>
+        <p><strong>If this wasn't you, reply to this email straight away.</strong></p>`),
+    }
+  },
+
+  contact_change_refused_admin: (d) => {
+    const c = contactChanges(d)
+    return {
+      to: ADMIN_ALERT_TO,
+      subject: `ACTION REQUIRED: possible account misuse: ${String(d.stage_name ?? '').slice(0, 60)}`,
+      text: `${String(d.stage_name ?? '')} (${String(d.talent_id ?? '')}) says they did not ask for a contact details change. ${c.text} The change was cancelled. Someone else may be able to sign in to this account, so contact the performer.`,
+      html: layout('A performer did not recognise a contact change', `
+        <p><strong>${esc(d.stage_name)}</strong> says they did not ask for this change. It has been cancelled and their details are unchanged.</p>
+        ${c.html}
+        <p>Talent ID: <code>${esc(d.talent_id)}</code></p>
+        <p style="padding:16px;background:#fef2f2;border-radius:4px">
+          Someone else may be able to sign in to this account. <strong>Contact the performer</strong> and ask them to secure their Google account.</p>`),
     }
   },
 
