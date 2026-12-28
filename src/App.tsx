@@ -21,6 +21,7 @@ import Dashboard from './components/Dashboard';
 import InstallPrompt from './components/InstallPrompt';
 import NotificationsPanel from './components/NotificationsPanel';
 import { cldImage } from './utils/cloudinary';
+import { TALENT_TERMS_VERSION } from './consent';
 
 // Route-level code splitting.
 // Dashboard stays eager: it is the "/" landing route, so lazying it would add a
@@ -34,6 +35,7 @@ const QuoteRequests  = lazy(() => import('./components/QuoteRequests'));
 const Agreement      = lazy(() => import('./components/Agreement'));
 const Contracts      = lazy(() => import('./components/Contracts'));
 const Settings       = lazy(() => import('./components/Settings'));
+const TermsGate      = lazy(() => import('./components/TermsGate'));
 
 export default function App() {
   const [session, setSession] = useState<any>(null);
@@ -400,6 +402,11 @@ export default function App() {
         onMarkRead={markAsRead}
         onMarkAllRead={markAllRead}
       />
+      {TALENT_TERMS_VERSION && (
+        <Suspense fallback={null}>
+          <TermsGate userId={session.user.id} />
+        </Suspense>
+      )}
       <InstallPrompt />
     </Router>
   );

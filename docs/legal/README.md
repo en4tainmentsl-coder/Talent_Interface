@@ -65,11 +65,22 @@ real Artists arrive in January.
    `[REGISTRATION NUMBER]` and `[CITY]` placeholder filled. Blocked on company
    registration — see Todoist `6j7QVPHHPXX45c3J`.
 3. Known inaccuracies below all resolved.
-4. Assign a version (`v1.0`) and record it in the app's consent constants.
-5. Remove the STATUS banner from each file.
-6. Turn on the consent gate so acceptance is recorded in `user_consents`.
+4. Remove the STATUS banner from each file.
+5. In the same PR, set `TALENT_TERMS_VERSION` to `'v1.0'` in `src/consent.ts`.
+   That one line turns on recording in `user_consents` and asks every existing
+   Talent to accept. The mechanism was built 2026-12-28 and waits on this.
+
+**When the Terms change materially afterwards**, raise the version in the PR
+that changes the text. Everyone is asked again and earlier acceptances stay on
+file. This covers `talent-terms.md` only. Whether the privacy policy needs
+recorded acceptance too is a question for the lawyer.
 
 ## Known inaccuracies in these two documents
+
+- ⚠️ **NEW, found 2026-12-28: `talent-terms.md` §17 contradicts the app.** It
+  says continued use counts as accepting amended Terms. The app asks each
+  Talent to accept a new version explicitly and records it. Reword it at
+  lawyer review.
 
 Carried over from the audit of 2026-10-19. **These must be resolved before
 publication.** The Client/Venue items stay in the other repo's README.
