@@ -10,6 +10,8 @@ import { Camera, Upload, Save, Loader2, CheckCircle2, X, Info, Image as ImageIco
 import { cn } from '../utils';
 import { TALENT_TERMS_VERSION, hasAcceptedTerms, recordTermsAcceptance } from '../consent';
 import TermsDialog from './TermsDialog';
+import { contactChange, loadPendingContactChange, type PendingContactChange } from '../contactChange';
+import ContactChangeNotice from './ContactChangeNotice';
 import { motion, AnimatePresence } from 'motion/react';
 import { uploadToCloudinary } from '../utils/cloudinaryUpload';
 import { uploadToR2 } from '../utils/uploadToR2';
@@ -217,6 +219,9 @@ export default function ProfileEditor() {
   // not by the staging sort_order they are stored at.
   const [stagedFeatures, setStagedFeatures] = useState<FeaturePhoto[]>([]);
   const [withdrawing, setWithdrawing] = useState(false);
+  // What talent_contact holds now, and any change waiting to be confirmed.
+  const [liveContact, setLiveContact] = useState<{ email: string; mobile: string } | null>(null);
+  const [pendingContact, setPendingContact] = useState<PendingContactChange | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
   // A failed read must not look like "no profile yet": that would greet an
   // approved performer with the new-starter checklist.
@@ -297,6 +302,16 @@ export default function ProfileEditor() {
             .select('email, mobile')
             .eq('talent_id', p.id)
             .maybeSingle();
+          const contactSubmitted = p.approval_status !== 'draft';
+          if (contactRes.data) {
+            setLiveContact({ email: contactRes.data.email ?? '', mobile: contactRes.data.mobile ?? '' });
+          }
+          if (contactSubmitted) {
+            // Not worth failing the page over: the change still works from the
+            // email, and only the notice is missing.
+            loadPendingContactChange(p.id).then(setPendingContact)
+              .catch((e) => console.error('Could not load the pending contact change:', e));
+          }
 
           const [kycRes, mediaRes, editRes] = await Promise.all([
             supabase.from('talent_identity').select('*').eq('talent_id', p.id).maybeSingle(),
@@ -407,7 +422,11 @@ export default function ProfileEditor() {
             const raw = localStorage.getItem(`en4:profile-draft:${user.id}`);
             const draft = raw ? JSON.parse(raw) : null;
             if (draft?.values) {
-              Object.assign(formValues, draft.values, { national_id_number: '' });
+              // A stored draft can hold contact details from before a confirmed
+              // change. Restoring them would ask to change back.
+              const { email, mobile } = formValues;
+              Object.assign(formValues, draft.values, { national_id_number: '' },
+                contactSubmitted ? { email, mobile } : {});
               restored = true;
             }
           } catch {
@@ -598,8 +617,32 @@ export default function ProfileEditor() {
       // profile's state. Separate statement, so a failure here leaves the
       // profile saved and the contact unsaved; the error is surfaced rather
       // than swallowed.
+      //
+      // Only a draft writes them directly. Once submitted, a change waits to be
+      // confirmed from the current email, and guard_talent_contact_change
+      // refuses a direct write (Audience-Interface migration 20261228133000).
       const contactId = savedId;
-      if (contactId) {
+      const contactSubmitted = approvalStatus !== null && approvalStatus !== 'draft';
+      let contactNote: string | null = null;
+      let contactProblem: string | null = null;
+      if (contactId && contactSubmitted) {
+        if (!liveContact) {
+          contactProblem = 'Your email and mobile could not be loaded, so they were not saved. Reload the page and try again.';
+        } else if (v.email.trim() !== liveContact.email || v.mobile.trim() !== liveContact.mobile) {
+          try {
+            const { outcome: result } = await contactChange({ action: 'request', email: v.email, mobile: v.mobile });
+            if (result === 'sent') {
+              contactNote = `To finish changing your contact details, open the link we sent to ${liveContact.email}.`;
+              setPendingContact(await loadPendingContactChange(contactId).catch(() => null));
+            }
+            // Back to what is in use, so saving again does not ask again.
+            setValue('email', liveContact.email);
+            setValue('mobile', liveContact.mobile);
+          } catch (e: any) {
+            contactProblem = `Your email and mobile were not changed: ${e.message}`;
+          }
+        }
+      } else if (contactId) {
         const { error: contactError } = await supabase
           .from('talent_contact')
           .upsert(
@@ -607,6 +650,7 @@ export default function ProfileEditor() {
             { onConflict: 'talent_id' },
           );
         if (contactError) throw contactError;
+        setLiveContact({ email: v.email, mobile: v.mobile });
       }
 
       // NIC is hashed server-side by submit-nic — the raw number is never
@@ -649,23 +693,28 @@ export default function ProfileEditor() {
         ? 'Profile saved successfully!'
         : sentForReview
           ? 'Your changes have been sent for review. Your public profile keeps showing the previous version until two reviewers approve them.'
-          : 'Saved. Nothing needed review.';
+          : contactNote || contactProblem ? 'Everything else is saved.' : 'Saved. Nothing needed review.';
 
       if (then === 'submit') {
         // Everything else saved. Submitting now would send a profile whose
         // rates are not the ones on screen.
-        if (rateError) setSubmitError(`Some rates were not saved: ${rateError}`);
+        const problems = [contactProblem, rateError && `Some rates were not saved: ${rateError}`].filter(Boolean);
+        if (problems.length) setSubmitError(problems.join(' '));
       } else {
-        alert(rateError ? `${outcome}\n\nSome rates were not saved: ${rateError}` : outcome);
+        alert([
+          outcome, contactNote, contactProblem,
+          rateError && `Some rates were not saved: ${rateError}`,
+        ].filter(Boolean).join('\n\n'));
       }
-      setIsEditing(false);
+      // Stay on the form if the contact change failed, so it can be retried.
+      if (!contactProblem) setIsEditing(false);
       // Saved: the draft has served its purpose and must not outlive it, or
       // the next visit restores values the talent already committed.
       if (user) {
         try { localStorage.removeItem(`en4:profile-draft:${user.id}`); } catch { /* nothing to do */ }
       }
       setDraftRestored(false);
-      return !rateError;
+      return !rateError && !contactProblem;
     } catch (error: any) {
       const message = error.message ?? 'Could not save profile';
       if (then === 'submit') setSubmitError(message);
@@ -973,6 +1022,15 @@ export default function ProfileEditor() {
   const avatarShown    = pendingAvatar ?? avatarUrl;
   const coverShown     = pendingCover ?? coverUrl;
 
+  const contactNotice = talentId && pendingContact && (
+    <ContactChangeNotice
+      talentId={talentId}
+      change={pendingContact}
+      currentMobile={liveContact?.mobile ?? ''}
+      onCancelled={() => setPendingContact(null)}
+    />
+  );
+
   if (approvalStatus === 'approved' && !isEditing) {
     return (
       <Page width="narrow">
@@ -980,6 +1038,8 @@ export default function ProfileEditor() {
         <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto" />
         <h1 className="text-3xl font-bold">Your profile is live</h1>
         <p className="text-gray-500">Your talent profile has been approved and is published on the public site.</p>
+
+        {contactNotice}
 
         {pendingEdit && (
           <div className="text-left bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
@@ -1023,6 +1083,7 @@ export default function ProfileEditor() {
         <Loader2 className="w-12 h-12 text-gray-400 mx-auto" />
         <h1 className="text-3xl font-bold">Under review</h1>
         <p className="text-gray-500">Your profile has been submitted and is awaiting admin approval. We'll email you once it's reviewed.</p>
+        {contactNotice}
       </div>
       </Page>
     );
@@ -1114,6 +1175,8 @@ export default function ProfileEditor() {
         </div>
       )}
 
+      {contactNotice && <div className="mb-8">{contactNotice}</div>}
+
       <form className="space-y-12">
         <section className="space-y-8">
           <h2 className="text-2xl font-bold border-b pb-2">{step(1, 'You and your act')}</h2>
@@ -1149,6 +1212,11 @@ export default function ProfileEditor() {
             <input {...register('mobile')} className="w-full p-3 rounded-xl border focus:ring-2 focus:ring-emerald-500 outline-none" />
             {errors.mobile && <p className="text-red-500 text-xs">{errors.mobile.message}</p>}
           </div>
+          {approvalStatus !== null && approvalStatus !== 'draft' && (
+            <p className="text-xs text-gray-500 md:col-span-2">
+              If you change your email or mobile, we'll send a link to your current email to confirm it.
+            </p>
+          )}
           <div className="space-y-2">
             <label className="text-sm font-medium">Date of Birth<Req /></label>
             <input
