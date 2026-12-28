@@ -41,7 +41,12 @@ const R2_ACCOUNT_ID        = Deno.env.get("R2_ACCOUNT_ID")!;
 const R2_ACCESS_KEY_ID     = Deno.env.get("R2_ACCESS_KEY_ID")!;
 const R2_SECRET_ACCESS_KEY = Deno.env.get("R2_SECRET_ACCESS_KEY")!;
 const R2_BUCKET            = Deno.env.get("R2_BUCKET")!;
-const R2_ENDPOINT = `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+// A bucket fixed to a jurisdiction is only reachable at that jurisdiction's own
+// address. Unset means an ordinary bucket. Change this together with R2_BUCKET
+// and both keys. Same three lines in upload-document, r2-deliver and r2-delete.
+const R2_JURISDICTION = Deno.env.get("R2_JURISDICTION") ?? "";
+if (!["", "eu"].includes(R2_JURISDICTION)) throw new Error("R2_JURISDICTION must be 'eu' or unset");
+const R2_ENDPOINT = `https://${R2_ACCOUNT_ID}${R2_JURISDICTION && `.${R2_JURISDICTION}`}.r2.cloudflarestorage.com`;
 
 Deno.serve(async (req) => {
   const corsHeaders = cors(req);
