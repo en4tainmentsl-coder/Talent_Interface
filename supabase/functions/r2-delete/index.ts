@@ -4,6 +4,14 @@
 //
 // Removes the object from storage only. Clearing the DB reference
 // (nic_*_public_id, or the documents row) is the caller's responsibility.
+//
+// TWO WAYS TO CALL IT
+//   { object_key }     one file.
+//   { kyc_folder_of }  every file in one performer's NIC folder, by talent id.
+//                      Used by erase-talent: photos replaced before replacement
+//                      deleted them are in the folder but named nowhere else.
+//                      It takes an id, never a path, so it cannot be pointed at
+//                      anything wider than one performer.
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
@@ -48,6 +56,28 @@ const R2_JURISDICTION = Deno.env.get("R2_JURISDICTION") ?? "";
 if (!["", "eu"].includes(R2_JURISDICTION)) throw new Error("R2_JURISDICTION must be 'eu' or unset");
 const R2_ENDPOINT = `https://${R2_ACCOUNT_ID}${R2_JURISDICTION && `.${R2_JURISDICTION}`}.r2.cloudflarestorage.com`;
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+// null means the listing failed or was not complete, never "empty".
+async function listKeys(aws: AwsClient, prefix: string): Promise<string[] | null> {
+  const url = new URL(`${R2_ENDPOINT}/${R2_BUCKET}`);
+  url.searchParams.set("list-type", "2");
+  url.searchParams.set("prefix", prefix);
+  const res = await aws.fetch(url.toString());
+  const xml = await res.text();
+  if (!res.ok || !xml.includes("<ListBucketResult")) {
+    console.error("R2 list failed:", res.status);
+    return null;
+  }
+  // 1,000 files in one performer's folder is not a real case. Say so, not guess.
+  if (/<IsTruncated>true</.test(xml)) {
+    console.error("R2 list truncated for", prefix);
+    return null;
+  }
+  const keys = [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
+  return keys.every((key) => key.startsWith(prefix)) ? keys : null;
+}
+
 Deno.serve(async (req) => {
   const corsHeaders = cors(req);
   if (req.method === "OPTIONS") {
@@ -88,8 +118,13 @@ Deno.serve(async (req) => {
       return json({ error: "Forbidden" }, 403);
     }
 
-    const { object_key } = await req.json();
-    if (!object_key || typeof object_key !== "string") {
+    const { object_key, kyc_folder_of } = await req.json();
+    const wholeFolder = kyc_folder_of !== undefined;
+
+    if (wholeFolder && (typeof kyc_folder_of !== "string" || !UUID.test(kyc_folder_of))) {
+      return json({ error: "kyc_folder_of must be a talent id" }, 400);
+    }
+    if (!wholeFolder && (!object_key || typeof object_key !== "string")) {
       return json({ error: "object_key is required" }, 400);
     }
 
@@ -99,6 +134,28 @@ Deno.serve(async (req) => {
       service: "s3",
       region: "auto",
     });
+
+    if (wholeFolder) {
+      const prefix = `en410/kyc/${kyc_folder_of}/`;
+      const found = await listKeys(aws, prefix);
+      if (found === null) return json({ error: "Could not list the folder" }, 502);
+
+      for (const key of found) {
+        const res = await aws.fetch(`${R2_ENDPOINT}/${R2_BUCKET}/${key}`, { method: "DELETE" });
+        if (!res.ok && res.status !== 404) console.error("R2 delete failed:", key, res.status);
+      }
+
+      // Listed again rather than trusting the responses above.
+      const left = found.length === 0 ? [] : await listKeys(aws, prefix);
+      if (left === null) return json({ error: "Delete could not be verified", found }, 502);
+
+      return json({
+        success: left.length === 0,
+        deleted: found.filter((key) => !left.includes(key)),
+        surviving: left,
+        verified_empty: left.length === 0,
+      });
+    }
 
     const objectUrl = `${R2_ENDPOINT}/${R2_BUCKET}/${object_key}`;
 

@@ -155,11 +155,18 @@ Deno.serve(async (req: Request) => {
       .select('cloudinary_public_id, resource_type')
       .eq('talent_id', talent_id)
 
-    const { data: identity } = await admin
+    const { data: identity, error: identityError } = await admin
       .from('talent_identity')
       .select('nic_front_public_id, nic_back_public_id, kyc_legal_hold, nic_storage_bucket')
       .eq('talent_id', talent_id)
       .maybeSingle()
+
+    // A failed read looks exactly like "no legal hold". Stop before anything is
+    // destroyed rather than assume there is none.
+    if (identityError) {
+      console.error('talent_identity read failed:', identityError.code)
+      return json({ error: 'Could not read the identity record. Nothing was erased.' }, 500)
+    }
 
     const { data: edit } = await admin
       .from('talent_profile_edits')
@@ -318,6 +325,26 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // Then whatever else is in this performer's NIC folder. Until 2027-01-01 a
+    // replaced photo stayed there with nothing pointing to it.
+    let nicFolderEmpty = kycHold
+    if (!kycHold) {
+      const r = await call('r2-delete', { kyc_folder_of: talent_id })
+      nicFolderEmpty = r.ok && r.payload?.verified_empty === true
+      const known = new Set(outcomes.map((o) => o.key))
+      for (const key of r.payload?.deleted ?? []) {
+        if (!known.has(key)) outcomes.push({ store: 'r2', key, ok: true })
+      }
+      for (const key of r.payload?.surviving ?? []) {
+        if (!known.has(key)) {
+          outcomes.push({ store: 'r2', key, ok: false, detail: 'still in the folder after delete' })
+        }
+      }
+      if (!nicFolderEmpty) {
+        console.error('NIC folder not confirmed empty for', talent_id, r.status, JSON.stringify(r.payload))
+      }
+    }
+
     // ── Anonymise the rows ────────────────────────────────────────────────
     // Runs last and regardless of object outcomes. A failed object delete must
     // not block the database erasure: the reference stays set, anonymise_talent
@@ -413,11 +440,13 @@ Deno.serve(async (req: Request) => {
     return json({
       success: true,
       // False means run it again, or look at what is listed below.
-      complete: failed.length === 0 && (accountClosed || row?.account_erasable !== true),
+      complete: failed.length === 0 && nicFolderEmpty &&
+        (accountClosed || row?.account_erasable !== true),
       talent_id,
       anonymised: true,
       account_closed: accountClosed,
       account_shared: row?.account_erasable !== true,
+      nic_folder_empty: !kycHold && nicFolderEmpty,
       kyc_retained: row?.kyc_retained ?? kycHold,
       had_deletion_request: talent.deletion_requested_at !== null,
       objects_attempted: outcomes.length,
