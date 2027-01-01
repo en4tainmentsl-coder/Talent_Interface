@@ -31,7 +31,15 @@
 //   policy says reviews are retained permanently. auth.users is never deleted
 //   either: profiles_users cascades to payments, payout transactions, reviews
 //   and quote requests, so removing it would destroy the very records above.
-//   Sign-in is disabled separately through the auth admin API.
+//
+// CLOSING THE SIGN-IN
+//   Last step, and a SOFT delete: deleteUser(id, true). Supabase keeps the row,
+//   so nothing cascades, but hashes the email, empties the Google identity and
+//   ends every session. The person can then sign up again as someone new.
+//   NEVER drop the `true`: without it this is the hard delete described above.
+//   anonymise_talent decides whether the account may be closed (talent only,
+//   not an admin, reviewer, client or venue). If closing fails, `complete` is
+//   false in the response and it is safe to run the whole erasure again.
 //
 //   talent_identity.kyc_legal_hold suspends the KYC half entirely: the NIC
 //   objects are left in R2, the columns are left set, and the response
@@ -57,6 +65,32 @@ function cors(req: Request): Record<string, string> {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Vary': 'Origin',
+  }
+}
+
+// DUPLICATED FROM process-upload, withdraw-talent-edit and review-talent-edit.
+// Used only for photos on a pending edit: cloudinary-delete needs a reference
+// on the live row, and these never had one. A 200 can carry 'not_found', so the
+// per-asset outcome is checked.
+async function destroyCloudinaryAsset(publicId: string): Promise<boolean> {
+  const cloudName = Deno.env.get('CLOUDINARY_CLOUD_NAME')
+  const apiKey    = Deno.env.get('CLOUDINARY_API_KEY')
+  const apiSecret = Deno.env.get('CLOUDINARY_API_SECRET')
+  if (!cloudName || !apiKey || !apiSecret) return false
+
+  const url = new URL(`https://api.cloudinary.com/v1_1/${cloudName}/resources/image/upload`)
+  url.searchParams.append('public_ids[]', publicId)
+  try {
+    const res = await fetch(url.toString(), {
+      method: 'DELETE',
+      headers: { Authorization: `Basic ${btoa(`${apiKey}:${apiSecret}`)}` },
+    })
+    if (!res.ok) return false
+    const data = await res.json()
+    return data?.deleted?.[publicId] === 'deleted'
+  } catch (err) {
+    console.error('erase-talent: Cloudinary delete threw', String(err))
+    return false
   }
 }
 
@@ -127,6 +161,12 @@ Deno.serve(async (req: Request) => {
       .eq('talent_id', talent_id)
       .maybeSingle()
 
+    const { data: edit } = await admin
+      .from('talent_profile_edits')
+      .select('proposed')
+      .eq('talent_id', talent_id)
+      .maybeSingle()
+
     const kycHold = identity?.kyc_legal_hold === true
 
     // ── Destroy objects, forwarding the admin's JWT ───────────────────────
@@ -178,6 +218,38 @@ Deno.serve(async (req: Request) => {
         ok,
         detail: ok ? undefined : (r.payload?.error ?? `status ${r.status}`),
       })
+    }
+
+    // Photos on an edit still awaiting review. Keys confirmed gone are removed
+    // from the edit, so anonymise_talent queues only the ones that survived.
+    if (edit?.proposed) {
+      const remaining = { ...(edit.proposed as Record<string, unknown>) }
+      let changed = false
+      for (const column of ['profile_photo_public_id', 'cover_photo_public_id']) {
+        const key = remaining[column]
+        if (typeof key !== 'string' || key === '') continue
+        const ok = await destroyCloudinaryAsset(key)
+        if (ok) {
+          delete remaining[column]
+          changed = true
+        } else {
+          console.error('pending-edit photo delete failed:', key)
+        }
+        outcomes.push({
+          store: 'cloudinary',
+          key,
+          ok,
+          detail: ok ? undefined : 'not confirmed deleted at Cloudinary',
+        })
+      }
+      if (changed) {
+        const { error: editError } = await admin
+          .from('talent_profile_edits')
+          .update({ proposed: remaining })
+          .eq('talent_id', talent_id)
+        // Harmless: the key is queued, and the retry finds the file absent.
+        if (editError) console.error('could not clear pending-edit photos:', editError.code)
+      }
     }
 
     // R2 next. r2-delete deliberately does NOT touch the database, so the
@@ -327,10 +399,25 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // ── Close the sign-in ─────────────────────────────────────────────────
+    // The second argument makes this a SOFT delete. See the header.
+    let accountClosed = false
+    if (row?.account_erasable === true && row.user_id !== user.id) {
+      const { error: closeError } = await admin.auth.admin.deleteUser(row.user_id, true)
+      accountClosed = !closeError
+      if (closeError) {
+        console.error('ERASURE INCOMPLETE for', talent_id, '- sign-in not closed:', closeError.message)
+      }
+    }
+
     return json({
       success: true,
+      // False means run it again, or look at what is listed below.
+      complete: failed.length === 0 && (accountClosed || row?.account_erasable !== true),
       talent_id,
       anonymised: true,
+      account_closed: accountClosed,
+      account_shared: row?.account_erasable !== true,
       kyc_retained: row?.kyc_retained ?? kycHold,
       had_deletion_request: talent.deletion_requested_at !== null,
       objects_attempted: outcomes.length,
