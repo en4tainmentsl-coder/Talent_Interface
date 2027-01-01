@@ -13,6 +13,9 @@
 //   4. magic-byte check against ACTUAL content — declared mime is ignored
 //   5. PUT to R2
 //   6. write the DB row; on failure, delete the R2 object (no orphans)
+//   7. KYC only: delete the photo this one replaced. Nothing points to it any
+//      more, so if it cannot be deleted now it is queued for
+//      retry-object-deletions. A legal hold keeps it.
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
@@ -252,6 +255,19 @@ Deno.serve(async (req: Request) => {
     // complete violates talent_identity_complete_when_submitted_check.
     const col = asset_type === "kyc_front" ? "nic_front_public_id" : "nic_back_public_id";
 
+    // What this photo replaces. Read before the write below overwrites it, and
+    // refuse if it cannot be read: carrying on would strand the old photo.
+    const { data: previous, error: previousError } = await admin
+      .from("talent_identity")
+      .select("nic_front_public_id, nic_back_public_id, nic_storage_bucket, kyc_legal_hold")
+      .eq("talent_id", ownerId)
+      .maybeSingle();
+
+    if (previousError) {
+      console.error("talent_identity read failed:", previousError.code);
+      throw new Error("db_write_failed");
+    }
+
     const { error: upsertError } = await admin
       .from("talent_identity")
       .upsert({
@@ -266,8 +282,51 @@ Deno.serve(async (req: Request) => {
       throw new Error("db_write_failed");
     }
 
+    // From here the new photo is the saved one, so the catch block below must
+    // not reap it if something later in this request throws.
+    uploadedKey = null;
+
+    const replaced = asset_type === "kyc_front"
+      ? previous?.nic_front_public_id
+      : previous?.nic_back_public_id;
+
+    if (
+      replaced && replaced !== objectKey &&
+      previous?.kyc_legal_hold !== true &&
+      replaced.startsWith(`${PREFIX[asset_type]}/${ownerId}/`)
+    ) {
+      const replacedBucket = previous?.nic_storage_bucket ?? R2_BUCKET;
+      let gone = false;
+      // Only this function's own bucket is reachable with these keys.
+      if (replacedBucket === R2_BUCKET) {
+        try {
+          const url = `${R2_ENDPOINT}/${R2_BUCKET}/${replaced}`;
+          await aws.fetch(url, { method: "DELETE" });
+          // R2 answers 204 to DELETE either way, so absence is read back.
+          gone = (await aws.fetch(url, { method: "HEAD" })).status === 404;
+        } catch (deleteErr) {
+          console.error("replaced NIC photo: delete threw:", String(deleteErr));
+        }
+      }
+      if (!gone) {
+        const { error: queueError } = await admin.from("pending_object_deletions").insert({
+          store:        "r2",
+          object_key:   replaced,
+          bucket:       replacedBucket,
+          subject_kind: "talent",
+          subject_id:   ownerId,
+          reason:       "Replaced NIC photo",
+        });
+        // 23505: already queued.
+        if (queueError && queueError.code !== "23505") {
+          console.error("replaced NIC photo: NOT deleted and NOT queued:", replaced, queueError.code);
+        }
+      }
+    }
+
     // Advance to 'submitted' only when all four pieces are present, and only
-    // from 'pending' — so a verified talent is not knocked back by a re-upload.
+    // from 'pending' or 'rejected' — so a replaced photo stops reading as
+    // refused, and a verified talent is not knocked back by a re-upload.
     const { data: row } = await admin
       .from("talent_identity")
       .select("nic_hash, nic_last_four, nic_front_public_id, nic_back_public_id, kyc_status")
@@ -279,7 +338,7 @@ Deno.serve(async (req: Request) => {
       row?.nic_front_public_id && row?.nic_back_public_id
     );
 
-    if (complete && row?.kyc_status === "pending") {
+    if (complete && ["pending", "rejected"].includes(row?.kyc_status ?? "")) {
       const { error: statusError } = await admin
         .from("talent_identity")
         .update({ kyc_status: "submitted", updated_at: new Date().toISOString() })

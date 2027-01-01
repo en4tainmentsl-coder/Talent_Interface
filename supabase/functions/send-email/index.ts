@@ -522,7 +522,9 @@ Deno.serve(async (req: Request) => {
       return json({ error: 'Could not send the email.' }, 502)
     }
 
-    console.log('sent', template, '->', built.to, 'id', body?.id)
+    // No address here: an erasure cannot reach the function logs. The id finds
+    // the recipient in email_deliveries, which it can.
+    console.log('sent', template, 'id', body?.id)
 
     // Record the send so resend-webhook has a row to attach the outcome to.
     // Previously this ID was logged and thrown away, so no email the platform

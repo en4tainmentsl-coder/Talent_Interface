@@ -163,6 +163,11 @@ async function destroyCloudinaryAsset(publicId: string): Promise<boolean> {
   }
 }
 
+// Refused by the database too (Audience-Interface migration 20270101040000).
+// Checked here first so the performer is told why.
+const UNDER_REVIEW =
+  'Your profile is being reviewed, so photos cannot be changed until the review is finished.'
+
 Deno.serve(async (req: Request) => {
   const corsHeaders = cors(req)
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -300,11 +305,19 @@ Deno.serve(async (req: Request) => {
     if (asset_type === 'talent_avatar' || asset_type === 'talent_cover') {
       const { data: talent } = await admin
         .from('profiles_talent')
-        .select('id, approval_status')
+        .select('id, approval_status, profile_photo_public_id, cover_photo_public_id')
         .eq('user_id', user.id)
         .maybeSingle()
 
       if (!talent?.id) return json({ error: 'No talent profile for this user' }, 400)
+
+      // A reviewer may already have signed for the photo that is there.
+      if (talent.approval_status === 'pending_approval') {
+        const cleaned = await destroyCloudinaryAsset(public_id)
+        console.error('process-upload: photo change refused, profile under review',
+          { asset_type, cloudinary_cleanup: cleaned })
+        return json({ error: UNDER_REVIEW }, 409)
+      }
 
       const patch = asset_type === 'talent_avatar'
         ? { profile_photo_url: secure_url, profile_photo_public_id: public_id }
@@ -320,8 +333,38 @@ Deno.serve(async (req: Request) => {
           .eq('id', talent.id)
 
         if (error) {
-          console.error('profiles_talent update failed:', error.code)
-          return json({ error: 'Failed to save metadata' }, 500)
+          const cleaned = await destroyCloudinaryAsset(public_id)
+          console.error('profiles_talent update failed:', error.code, { cloudinary_cleanup: cleaned })
+          // 42501: the profile was submitted between the read above and this write.
+          return error.code === '42501'
+            ? json({ error: UNDER_REVIEW }, 409)
+            : json({ error: 'Failed to save metadata' }, 500)
+        }
+
+        // The replaced photo has no reference left, so an erasure could never
+        // find it. Only destroy one issued to this caller. If that fails, queue
+        // it for retry-object-deletions. Neither outcome fails the upload.
+        const replaced = asset_type === 'talent_avatar'
+          ? talent.profile_photo_public_id
+          : talent.cover_photo_public_id
+
+        if (
+          replaced && replaced !== public_id &&
+          (replaced.split('/').pop() ?? '').startsWith(`${expectedPrefix}_`) &&
+          !(await destroyCloudinaryAsset(replaced))
+        ) {
+          const { error: queueError } = await admin.from('pending_object_deletions').insert({
+            store: 'cloudinary',
+            object_key: replaced,
+            resource_type: 'image',
+            subject_kind: 'talent',
+            subject_id: talent.id,
+            reason: 'Replaced profile photo',
+          })
+          // 23505: already queued.
+          if (queueError && queueError.code !== '23505') {
+            console.error('process-upload: could not queue replaced photo', queueError.code)
+          }
         }
         return json({ success: true, asset_type, storage: 'cloudinary', pending_review: false })
       }
@@ -400,6 +443,13 @@ Deno.serve(async (req: Request) => {
       }
       if (resolvedMediaType === 'profile_photo' && requestedSlot >= FEATURE_SLOT_COUNT) {
         return json({ error: `Feature photos use slots 0 to ${FEATURE_SLOT_COUNT - 1}` }, 400)
+      }
+
+      if (talent.approval_status === 'pending_approval') {
+        const cleaned = await destroyCloudinaryAsset(public_id)
+        console.error('process-upload: gallery photo refused, profile under review',
+          { cloudinary_cleanup: cleaned })
+        return json({ error: UNDER_REVIEW }, 409)
       }
 
       const approved = talent.approval_status === 'approved'

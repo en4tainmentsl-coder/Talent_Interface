@@ -181,11 +181,29 @@ const profileSchema = z.object({
 
 type ProfileFormValues = z.infer<typeof profileSchema>;
 
+// The same sentences as talent_rejected in supabase/functions/send-email, so the
+// app and the email never say different things. Change both. 'other' has none:
+// its note carries the explanation.
+const REJECTION_SENTENCES: Record<string, string> = {
+  documents_unclear:
+    "We couldn't read your NIC images clearly enough to verify them. This usually happens when the photo is blurry, too dark, or part of the card is cut off. Please upload both sides again, with the whole card visible and in good light.",
+  identity_mismatch:
+    "The details on your profile don't match the NIC you uploaded. This is often a typo in a name or date of birth rather than anything serious. Please check both and correct whichever is wrong.",
+  incomplete_profile:
+    'We need a bit more detail on your profile before we can list you.',
+  unsuitable_content:
+    "Some of the photos, videos or text on your profile don't meet our listing guidelines. Please review and replace anything that isn't suitable for a public booking profile.",
+  duplicate_account:
+    "It looks like you already have a profile with us. We don't list the same performer twice.",
+};
+
 export default function ProfileEditor() {
   const navigate = useNavigate();
   const [loading, setLoading]                 = useState(true);
   const [saving, setSaving]                   = useState(false);
   const [talentId, setTalentId]               = useState<string | null>(null);
+  const [deletionRequestedAt, setDeletionRequestedAt] = useState<string | null>(null);
+  const [rejection, setRejection]             = useState({ reason: '', note: '' });
   const [avatarUrl, setAvatarUrl]             = useState<string>('');
   const [coverUrl, setCoverUrl]               = useState<string>('');
   const [features, setFeatures]               = useState<FeaturePhoto[]>([]);
@@ -294,6 +312,8 @@ export default function ProfileEditor() {
         if (p) {
           setTalentId(p.id);
           setApprovalStatus(p.approval_status ?? null);
+          setDeletionRequestedAt(p.deletion_requested_at ?? null);
+          setRejection({ reason: p.rejection_reason ?? '', note: p.rejection_note ?? '' });
           setAvatarUrl(p.profile_photo_url ?? '');
           setCoverUrl(p.cover_photo_url ?? '');
 
@@ -1031,6 +1051,24 @@ export default function ProfileEditor() {
     />
   );
 
+  // Ahead of every other screen: the profile is already hidden, whatever its
+  // approval status still says. Fourteen days is what the confirmation email
+  // promises (deletion_requested_talent in send-email).
+  if (deletionRequestedAt) {
+    const eraseBy = new Date(new Date(deletionRequestedAt).getTime() + 14 * 24 * 60 * 60 * 1000)
+      .toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Colombo' });
+    return (
+      <Page width="narrow">
+      <div className="p-10 bg-white shadow-xl rounded-3xl text-center space-y-4">
+        <Info className="w-12 h-12 text-amber-500 mx-auto" />
+        <h1 className="text-3xl font-bold">Deletion requested</h1>
+        <p className="text-gray-500">Your profile is hidden from the public, and no new quote requests can reach you. Your personal information will be erased by {eraseBy}.</p>
+        <p className="text-gray-500">Changed your mind? Reply to the confirmation email we sent you before that date.</p>
+      </div>
+      </Page>
+    );
+  }
+
   if (approvalStatus === 'approved' && !isEditing) {
     return (
       <Page width="narrow">
@@ -1132,7 +1170,11 @@ export default function ProfileEditor() {
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-4xl font-bold tracking-tight">Artist Profile</h1>
-          <p className="text-gray-500">Complete your details to start receiving bookings.</p>
+          <p className="text-gray-500">
+            {approvalStatus === 'rejected'
+              ? 'Make the changes we asked for, then submit it again.'
+              : 'Complete your details to start receiving bookings.'}
+          </p>
           {approvalStatus !== 'approved' && (
             <button
               type="button"
@@ -1152,6 +1194,21 @@ export default function ProfileEditor() {
           {saving ? 'Saving...' : 'Save Profile'}
         </button>
       </div>
+
+      {approvalStatus === 'rejected' && (
+        <div className="mb-8 bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2 text-sm text-amber-900">
+          <p className="font-bold">We couldn&apos;t approve your profile yet</p>
+          {REJECTION_SENTENCES[rejection.reason] && <p>{REJECTION_SENTENCES[rejection.reason]}</p>}
+          {rejection.note && (
+            <p className="whitespace-pre-line break-words border-l-4 border-amber-300 pl-3">{rejection.note}</p>
+          )}
+          <p>
+            {rejection.reason === 'duplicate_account'
+              ? 'Reply to the email we sent you and we will help you get back into your original profile.'
+              : 'When you have made the changes, press Submit for approval at the bottom of this page.'}
+          </p>
+        </div>
+      )}
 
       {/* Save stays enabled on purpose. The review-tier fields are locked, but
           contact details are `secure` and rates are `free` in D-060 — neither
