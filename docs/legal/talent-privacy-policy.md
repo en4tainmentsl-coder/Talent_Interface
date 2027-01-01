@@ -196,7 +196,7 @@ We do not sell Personal Data.
 <tbody>
 <tr class="odd">
 <td><p><strong>PDPA NOTE — Section 26 basis</strong></p>
-<p>Certain Sub-processors, including Supabase (hosted in the ap-south-1 / Mumbai region), Cloudinary, and RackNerd LLC (United States), store and process Personal Data outside Sri Lanka. REAP Holdings is a private-sector controller, not a public authority, and accordingly relies on Section 26(3)(b) of the PDPA: the transfer is necessary for the performance of our contract with you as Talent — namely, to operate your profile, process Bookings, and enable payouts. We take reasonable contractual and technical steps (including Row-Level Security, encryption in transit, and encryption at rest where the Sub-processor provides it) with our Sub-processors to safeguard your data during and after any such transfer.</p></td>
+<p>Certain Sub-processors, including Supabase (hosted in the ap-south-1 / Mumbai region), Cloudinary, Cloudflare (identity and business registration documents, stored in the European Union), and RackNerd LLC (United States), store and process Personal Data outside Sri Lanka. REAP Holdings is a private-sector controller, not a public authority, and accordingly relies on Section 26(3)(b) of the PDPA: the transfer is necessary for the performance of our contract with you as Talent — namely, to operate your profile, process Bookings, and enable payouts. We take reasonable contractual and technical steps (including Row-Level Security, encryption in transit, and encryption at rest where the Sub-processor provides it) with our Sub-processors to safeguard your data during and after any such transfer.</p></td>
 </tr>
 </tbody>
 </table>
