@@ -325,7 +325,8 @@ Deno.serve(async (req: Request) => {
     }
 
     // Advance to 'submitted' only when all four pieces are present, and only
-    // from 'pending' — so a verified talent is not knocked back by a re-upload.
+    // from 'pending' or 'rejected' — so a replaced photo stops reading as
+    // refused, and a verified talent is not knocked back by a re-upload.
     const { data: row } = await admin
       .from("talent_identity")
       .select("nic_hash, nic_last_four, nic_front_public_id, nic_back_public_id, kyc_status")
@@ -337,7 +338,7 @@ Deno.serve(async (req: Request) => {
       row?.nic_front_public_id && row?.nic_back_public_id
     );
 
-    if (complete && row?.kyc_status === "pending") {
+    if (complete && ["pending", "rejected"].includes(row?.kyc_status ?? "")) {
       const { error: statusError } = await admin
         .from("talent_identity")
         .update({ kyc_status: "submitted", updated_at: new Date().toISOString() })
