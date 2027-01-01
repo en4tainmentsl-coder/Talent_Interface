@@ -178,7 +178,8 @@ Deno.serve(async (req: Request) => {
       row?.nic_back_public_id
     )
 
-    if (complete && row?.kyc_status === 'pending') {
+    // 'rejected' too: a corrected number should stop reading as refused.
+    if (complete && ['pending', 'rejected'].includes(row?.kyc_status ?? '')) {
       await admin
         .from('talent_identity')
         .update({ kyc_status: 'submitted', updated_at: new Date().toISOString() })
