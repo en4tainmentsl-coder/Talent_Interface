@@ -28,7 +28,7 @@ open a PR in both repos in the same sitting.**
 |---|---|---|
 | Controller identity — registered name, number, address | `talent-privacy-policy.md` §15, and the `[REGISTERED ADDRESS]` / `[REGISTRATION NUMBER]` placeholders throughout both files | `client-venue-privacy-policy.md`, `client-venue-terms.md`, `client-venue-cookie-policy.md` |
 | Sub-processor list | `talent-privacy-policy.md` §6.2 | `client-venue-privacy-policy.md` sub-processor section |
-| Cross-border transfer basis (Supabase Mumbai, Cloudinary, RackNerd USA) | `talent-privacy-policy.md` §7 | `client-venue-privacy-policy.md` cross-border section |
+| Cross-border transfer basis (Supabase Mumbai, Cloudinary, Cloudflare EU, RackNerd USA) | `talent-privacy-policy.md` §7 | `client-venue-privacy-policy.md` cross-border section |
 | Retention periods, including the cron-job figures | `talent-privacy-policy.md` §8 | `client-venue-privacy-policy.md` retention section |
 | Security claims | `talent-privacy-policy.md` §9 | `client-venue-privacy-policy.md` security section |
 | Rights procedure and the right to complain to the Authority | `talent-privacy-policy.md` §10 | `client-venue-privacy-policy.md` rights section |
