@@ -186,6 +186,7 @@ export default function ProfileEditor() {
   const [loading, setLoading]                 = useState(true);
   const [saving, setSaving]                   = useState(false);
   const [talentId, setTalentId]               = useState<string | null>(null);
+  const [deletionRequestedAt, setDeletionRequestedAt] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl]             = useState<string>('');
   const [coverUrl, setCoverUrl]               = useState<string>('');
   const [features, setFeatures]               = useState<FeaturePhoto[]>([]);
@@ -294,6 +295,7 @@ export default function ProfileEditor() {
         if (p) {
           setTalentId(p.id);
           setApprovalStatus(p.approval_status ?? null);
+          setDeletionRequestedAt(p.deletion_requested_at ?? null);
           setAvatarUrl(p.profile_photo_url ?? '');
           setCoverUrl(p.cover_photo_url ?? '');
 
@@ -1030,6 +1032,24 @@ export default function ProfileEditor() {
       onCancelled={() => setPendingContact(null)}
     />
   );
+
+  // Ahead of every other screen: the profile is already hidden, whatever its
+  // approval status still says. Fourteen days is what the confirmation email
+  // promises (deletion_requested_talent in send-email).
+  if (deletionRequestedAt) {
+    const eraseBy = new Date(new Date(deletionRequestedAt).getTime() + 14 * 24 * 60 * 60 * 1000)
+      .toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Colombo' });
+    return (
+      <Page width="narrow">
+      <div className="p-10 bg-white shadow-xl rounded-3xl text-center space-y-4">
+        <Info className="w-12 h-12 text-amber-500 mx-auto" />
+        <h1 className="text-3xl font-bold">Deletion requested</h1>
+        <p className="text-gray-500">Your profile is hidden from the public, and no new quote requests can reach you. Your personal information will be erased by {eraseBy}.</p>
+        <p className="text-gray-500">Changed your mind? Reply to the confirmation email we sent you before that date.</p>
+      </div>
+      </Page>
+    );
+  }
 
   if (approvalStatus === 'approved' && !isEditing) {
     return (
