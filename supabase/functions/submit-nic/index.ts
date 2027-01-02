@@ -8,6 +8,11 @@
 // since the client could send any value it likes.
 //
 // Duplicate NICs are rejected — one identity card, one talent account.
+//
+// So is a number that disagrees with the date of birth on the profile. This is
+// the only place the two can be compared, because the raw number goes no
+// further. The reviewers are told at alerts@, at most once a day per performer,
+// without the number or the date.
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0'
@@ -50,6 +55,53 @@ function normaliseNic(raw: string): string | null {
   return null
 }
 
+// One card, one code. An old number and its 12-digit form belong to the same
+// person: 851234567V is 198512304567. Hashed as typed, they would count as two
+// people and one NIC could open two accounts. The old format was only ever issued
+// to people born in the 1900s.
+//
+// Changing this changes every code made from an old number.
+function canonicalNic(nic: string): string {
+  return nic.length === 12 ? nic : `19${nic.slice(0, 5)}0${nic.slice(5, 9)}`
+}
+
+// Does a Sri Lankan NIC number agree with a date of birth?
+//
+//   Old, 9 digits + V/X   YY DDD ....    123456789V
+//   New, 12 digits        YYYY DDD ....  199012345678
+//
+// DDD is the day of the year, with 500 added for women. The card counts every
+// year as if it had 29 February, so 1 March is always day 61.
+//
+// Published descriptions disagree about that in years without a 29 February:
+// some count 1 March as day 60. Both are accepted from March onwards in those
+// years. Being one day too lenient is harmless; refusing an honest performer
+// is not.
+//
+// An old number holds only two digits of the year, so only those are compared.
+
+const MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+type NicCheck = 'match' | 'mismatch' | 'invalid'
+
+/** `nic` already normalised by submit-nic. `dob` is YYYY-MM-DD. */
+function checkNicBirthDate(nic: string, dob: string): NicCheck {
+  const isNew = nic.length === 12
+  const nicYear = Number(nic.slice(0, isNew ? 4 : 2))
+  const code    = Number(nic.slice(isNew ? 4 : 2, isNew ? 7 : 5))
+  const nicDay  = code > 500 ? code - 500 : code
+  if (nicDay < 1 || nicDay > 366) return 'invalid'
+
+  const [year, month, day] = dob.split('-').map(Number)
+  if (nicYear !== (isNew ? year : year % 100)) return 'mismatch'
+
+  const expected = MONTH_DAYS.slice(0, month - 1).reduce((a, b) => a + b, 0) + day
+  if (nicDay === expected) return 'match'
+
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+  return !leap && month > 2 && nicDay === expected - 1 ? 'match' : 'mismatch'
+}
+
 async function hmacHex(key: string, message: string): Promise<string> {
   const enc = new TextEncoder()
   const cryptoKey = await crypto.subtle.importKey(
@@ -63,6 +115,55 @@ async function hmacHex(key: string, message: string): Promise<string> {
   return Array.from(new Uint8Array(sig))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
+}
+
+const ALERT_EVERY_MS = 24 * 60 * 60 * 1000
+
+// Counts the refusal and tells the reviewers. Never changes the answer the
+// performer gets: a failure here is logged and the NIC is refused all the same.
+// deno-lint-ignore no-explicit-any
+async function reportMismatch(admin: any, talent: { id: string; stage_name: string | null }) {
+  const { data: row, error: readError } = await admin
+    .from('talent_identity')
+    .select('nic_dob_mismatch_count, nic_dob_alerted_at')
+    .eq('talent_id', talent.id)
+    .maybeSingle()
+  if (readError) console.error('submit-nic: mismatch read failed:', readError.code)
+
+  const count = (row?.nic_dob_mismatch_count ?? 0) + 1
+  const due = !row?.nic_dob_alerted_at ||
+    Date.now() - new Date(row.nic_dob_alerted_at).getTime() >= ALERT_EVERY_MS
+
+  let sent = false
+  if (due) {
+    try {
+      const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/send-email`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          template: 'nic_dob_mismatch_admin',
+          data: { stage_name: talent.stage_name, talent_id: talent.id, attempts: count },
+        }),
+      })
+      sent = res.ok
+      if (!res.ok) console.error('submit-nic: mismatch alert failed', res.status)
+    } catch (e) {
+      console.error('submit-nic: mismatch alert threw', String(e))
+    }
+  }
+
+  // Marked as told only if it was sent, so a failed email is tried again.
+  const { error: writeError } = await admin
+    .from('talent_identity')
+    .upsert({
+      talent_id:              talent.id,
+      nic_dob_mismatch_count: count,
+      ...(sent ? { nic_dob_alerted_at: new Date().toISOString() } : {}),
+    }, { onConflict: 'talent_id' })
+  if (writeError) console.error('submit-nic: mismatch count failed:', writeError.code)
 }
 
 Deno.serve(async (req: Request) => {
@@ -111,11 +212,28 @@ Deno.serve(async (req: Request) => {
     // ── Resolve the caller's talent profile ────────────────────────────────
     const { data: talentRow } = await admin
       .from('profiles_talent')
-      .select('id')
+      .select('id, stage_name, date_of_birth')
       .eq('user_id', user.id)
       .maybeSingle()
 
     if (!talentRow) return json({ error: 'No talent profile for this user' }, 400)
+
+    // ── Compare with the date of birth ─────────────────────────────────────
+    if (!talentRow.date_of_birth) {
+      return json({ error: 'Enter your date of birth before your NIC number.' }, 400)
+    }
+
+    const check = checkNicBirthDate(nic, talentRow.date_of_birth)
+    if (check === 'invalid') {
+      return json({ error: 'That is not a valid NIC number. Check it and type it again.' }, 400)
+    }
+    if (check === 'mismatch') {
+      await reportMismatch(admin, talentRow)
+      return json({
+        code:  'dob_mismatch',
+        error: 'Your NIC number and date of birth don\'t match. Check both and correct the one that is wrong. If both are right, email support@en4tainment.com.',
+      }, 422)
+    }
 
     // ── Hash ───────────────────────────────────────────────────────────────
     const { data: key, error: keyError } = await admin.rpc('get_nic_hmac_key')
@@ -124,10 +242,11 @@ Deno.serve(async (req: Request) => {
       return json({ error: 'Server misconfiguration' }, 500)
     }
 
-    const nicHash = await hmacHex(key, nic)
+    const canonical = canonicalNic(nic)
+    const nicHash = await hmacHex(key, canonical)
 
-    // Old-format NICs end in a letter, so the last four digits sit one back.
-    const lastFour = NIC_OLD.test(nic) ? nic.slice(-5, -1) : nic.slice(-4)
+    // The same four digits end both forms of a number.
+    const lastFour = canonical.slice(-4)
 
     // ── Duplicate check ────────────────────────────────────────────────────
     const { data: existing } = await admin
@@ -151,6 +270,7 @@ Deno.serve(async (req: Request) => {
         talent_id:     talentRow.id,
         nic_hash:      nicHash,
         nic_last_four: lastFour,
+        nic_checked_dob: talentRow.date_of_birth,
         updated_at:    new Date().toISOString(),
       }, { onConflict: 'talent_id' })
 
@@ -189,6 +309,7 @@ Deno.serve(async (req: Request) => {
     return json({
       success:       true,
       nic_last_four: lastFour,
+      nic_checked_dob: talentRow.date_of_birth,
       kyc_status:    complete ? 'submitted' : 'pending',
     })
 

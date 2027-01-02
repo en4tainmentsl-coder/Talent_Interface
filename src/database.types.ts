@@ -4029,6 +4029,9 @@ export type Database = {
           kyc_status: Database["public"]["Enums"]["kyc_status"]
           nic_back_public_id: string | null
           nic_back_url: string | null
+          nic_checked_dob: string | null
+          nic_dob_alerted_at: string | null
+          nic_dob_mismatch_count: number
           nic_front_public_id: string | null
           nic_front_url: string | null
           nic_hash: string | null
@@ -4048,6 +4051,9 @@ export type Database = {
           kyc_status?: Database["public"]["Enums"]["kyc_status"]
           nic_back_public_id?: string | null
           nic_back_url?: string | null
+          nic_checked_dob?: string | null
+          nic_dob_alerted_at?: string | null
+          nic_dob_mismatch_count?: number
           nic_front_public_id?: string | null
           nic_front_url?: string | null
           nic_hash?: string | null
@@ -4067,6 +4073,9 @@ export type Database = {
           kyc_status?: Database["public"]["Enums"]["kyc_status"]
           nic_back_public_id?: string | null
           nic_back_url?: string | null
+          nic_checked_dob?: string | null
+          nic_dob_alerted_at?: string | null
+          nic_dob_mismatch_count?: number
           nic_front_public_id?: string | null
           nic_front_url?: string | null
           nic_hash?: string | null
