@@ -91,7 +91,7 @@ function layout(heading: string, bodyHtml: string): string {
 type Built = { to: string; subject: string; html: string; text: string; replyTo?: string }
 
 // Templates that fix their own recipient and ignore any supplied "to".
-const INTERNAL_TEMPLATES = new Set(['deletion_requested_admin', 'contact_received', 'booking_created_admin', 'contact_change_refused_admin'])
+const INTERNAL_TEMPLATES = new Set(['deletion_requested_admin', 'contact_received', 'booking_created_admin', 'contact_change_refused_admin', 'nic_dob_mismatch_admin'])
 
 // The contact-change emails list only what is changing. Values arrive masked.
 function contactChanges(d: Record<string, unknown>): { text: string; html: string } {
@@ -349,6 +349,57 @@ const TEMPLATES: Record<string, (d: Record<string, unknown>, to: string | null) 
         <p>Talent ID: <code>${esc(d.talent_id)}</code></p>
         <p style="padding:16px;background:#fef2f2;border-radius:4px">
           Someone else may be able to sign in to this account. <strong>Contact the performer</strong> and ask them to secure their Google account.</p>`),
+    }
+  },
+
+  // No NIC digits and no date: the reviewer needs to know it happened, and an
+  // inbox is the wrong place for either.
+  nic_dob_mismatch_admin: (d) => {
+    const n = Number(d.attempts) || 1
+    const attempts = n === 1 ? 'This is the first time.' : `This has now happened ${n} times.`
+    return {
+      to: ADMIN_ALERT_TO,
+      subject: `NIC and date of birth don't match: ${String(d.stage_name ?? '').slice(0, 60)}`,
+      text: `${String(d.stage_name ?? '')} (${String(d.talent_id ?? '')}) entered an NIC number that doesn't match their date of birth. It was not accepted, and they can't submit their profile until the two match. ${attempts} It is often a typing mistake. You don't need to do anything unless they write to support. We email you about this at most once a day for each performer.`,
+      html: layout("NIC number and date of birth don't match", `
+        <p><strong>${esc(d.stage_name)}</strong> entered an NIC number that doesn't match their date of birth. It was not accepted, and they can't submit their profile until the two match.</p>
+        <p>${attempts}</p>
+        <p>Talent ID: <code>${esc(d.talent_id)}</code></p>
+        <p style="padding:16px;background:#f5f5f5;border-radius:4px">
+          It is often a typing mistake. You don't need to do anything unless they write to support. If they do submit later, compare the date on their NIC photo with care.</p>
+        <p style="font-size:13px;color:#737373">We email you about this at most once a day for each performer.</p>`),
+    }
+  },
+
+  // Sent by expire-profiles on day 7 and day 12. The deadline is their last day.
+  profile_expiring: (d, to) => {
+    const name  = esc(d.stage_name)
+    const until = new Date(`${String(d.deadline)}T12:00:00+05:30`).toLocaleDateString('en-GB', {
+      timeZone: 'Asia/Colombo', day: 'numeric', month: 'long', year: 'numeric',
+    })
+    const why = d.was_rejected === true
+      ? "Your profile wasn't approved, and it hasn't been sent back to us since."
+      : "You started a profile but haven't sent it to us for approval yet."
+    const todo = d.was_rejected === true
+      ? `To keep it, make the changes we asked for and submit it again by ${until}.`
+      : `To keep it, finish your profile and submit it by ${until}. Saving a change also gives you another 14 days.`
+    const record = d.keeps_record === true
+      ? ' Because of the reason it was rejected, we will keep a coded form of your NIC number for 12 months, with the date and the reason, so we can recognise it if it is used again. It does not include your name.'
+      : ''
+    const gone = `After that we will delete your profile, your photos and your NIC details, because we only keep personal information for as long as we need it. This can't be undone, but you can sign up again at any time.${record}`
+    return {
+      to: to!,
+      subject: d.final === true
+        ? `Last reminder: your En4tainment profile will be deleted after ${until}`
+        : `Your En4tainment profile will be deleted after ${until}`,
+      text: `Hi ${String(d.stage_name ?? '')}, ${why} ${todo} ${gone} Open your profile: https://app.en4tainment.com`,
+      html: layout(`Your profile will be deleted after ${until}`, `
+        <p>Hi ${name},</p>
+        <p>${why}</p>
+        <p><strong>${todo}</strong></p>
+        <p><a href="https://app.en4tainment.com" style="display:inline-block;padding:11px 24px;background:#171717;color:#fff;text-decoration:none;border-radius:8px">Open your profile</a></p>
+        <p>${gone}</p>
+        <p>If you need more time, reply to this email.</p>`),
     }
   },
 

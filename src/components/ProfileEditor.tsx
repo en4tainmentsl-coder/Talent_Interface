@@ -249,7 +249,7 @@ export default function ProfileEditor() {
   const [checklistDone, setChecklistDone] = useState(false);
   const [checklistOpen, setChecklistOpen] = useState(false);
 
-  const { register, handleSubmit, reset, setValue, watch, formState: { errors } } =
+  const { register, handleSubmit, reset, setValue, setError, watch, formState: { errors } } =
     useForm<ProfileFormValues>({
       resolver: zodResolver(profileSchema),
       defaultValues: {
@@ -690,12 +690,23 @@ export default function ProfileEditor() {
         // the unread body.
         if (nicError || nicData?.error) {
           let message = nicData?.error;
-          try { message ??= (await (nicError as any)?.context?.json?.())?.error; } catch { /* not JSON */ }
+          let code = nicData?.code;
+          try {
+            const refusal = await (nicError as any)?.context?.json?.();
+            message ??= refusal?.error;
+            code ??= refusal?.code;
+          } catch { /* not JSON */ }
+          if (code === 'dob_mismatch') {
+            // The save itself succeeded, so mark the two fields that disagree.
+            setError('national_id_number', { type: 'server', message });
+            setError('date_of_birth', { type: 'server', message: 'This does not match your NIC number.' });
+          }
           throw new Error(message ?? 'Could not save your NIC number. Please try again.');
         }
         setKycData((prev: any) => ({
           ...prev,
           nic_last_four: nicData?.nic_last_four,
+          nic_checked_dob: nicData?.nic_checked_dob,
           kyc_status:    nicData?.kyc_status ?? prev?.kyc_status,
         }));
         setValue('national_id_number', '');
@@ -1035,6 +1046,11 @@ export default function ProfileEditor() {
   // reviewer cannot re-verify them, so they are not editable through the app
   // at all. A genuine legal-name change goes through En4tainment out of band.
   const identityLocked = approvalStatus === 'approved';
+  // The NIC on file was checked against a different date of birth, or never
+  // checked. The number itself is not kept, so it has to be typed again;
+  // trg_require_nic_dob_match refuses the submission until it is.
+  const nicNeedsRecheck = Boolean(kycData?.nic_last_four)
+    && kycData.nic_checked_dob !== watch('date_of_birth');
   // A pending photo is shown in its tile, with the note under it. The live
   // one is what the public still sees.
   const pendingAvatar  = pendingPhotoUrl(pendingEdit?.proposed ?? null, 'avatar');
@@ -1656,6 +1672,11 @@ export default function ProfileEditor() {
                     On file: •••••••••{kycData?.nic_last_four}. Your identity details
                     are fixed once your profile is verified — contact En4tainment if
                     they need to change.
+                  </p>
+                ) : nicNeedsRecheck ? (
+                  <p className="text-xs text-amber-700">
+                    On file: •••••••••{kycData?.nic_last_four}. Enter your NIC number
+                    again so we can check it against your date of birth.
                   </p>
                 ) : kycData?.nic_last_four ? (
                   <p className="text-xs text-gray-500">
